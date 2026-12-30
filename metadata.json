@@ -1,0 +1,6 @@
+{
+  "name": "DoodleMemories",
+  "description": "An interactive pencil-drawn memory sketchpad with a 3D diary opening, 12-stop scrollable map journey, switchable popping doodles, hovering butterflies, and an admin editor.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

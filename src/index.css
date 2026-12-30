@@ -1,0 +1,232 @@
+@import "tailwindcss";
+
+@theme {
+  --color-paper: #fcf3f4;
+  --color-paper-warm: #f7e6ea;
+  --color-paper-card: #fffafb;
+  --color-ink: #3a2429;
+  --color-ink-soft: #6e4f56;
+  --color-ink-muted: #937078;
+  --color-graphite: #dfc4cb;
+  --color-pencil-rose: #b2455a;
+  --color-pencil-amber: #c08355;
+  --color-pencil-sage: #6a8068;
+  --color-pencil-slate: #6f5d7a;
+  --color-pencil-plum: #8d4d6d;
+  --color-pencil-coral: #cc5e62;
+
+  --font-sketch: "Caveat", cursive;
+  --font-serif: "Lora", Georgia, serif;
+  --font-mono: "IBM Plex Mono", monospace;
+}
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+    background-color: var(--color-paper);
+    color: var(--color-ink);
+    font-family: var(--font-serif);
+  }
+
+  body {
+    margin: 0;
+    min-height: 100vh;
+    background-color: var(--color-paper);
+    color: var(--color-ink);
+    overflow-x: hidden;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  button,
+  a,
+  input,
+  textarea,
+  select {
+    font-family: inherit;
+  }
+
+  :focus-visible {
+    outline: 2px dashed var(--color-pencil-rose);
+    outline-offset: 3px;
+  }
+}
+
+/* Tactile rosy cotton paper surface with delicate blush ruled sketchbook lines */
+.sketch-paper-bg {
+  background-color: #fcf3f4;
+  background-image:
+    radial-gradient(rgba(178, 69, 90, 0.085) 1px, transparent 1px),
+    linear-gradient(to bottom, transparent 39px, rgba(178, 69, 90, 0.085) 40px),
+    radial-gradient(ellipse at top left, rgba(244, 206, 215, 0.45), transparent 55%),
+    radial-gradient(ellipse at bottom right, rgba(240, 198, 210, 0.4), transparent 58%);
+  background-size: 26px 26px, 100% 40px, 100% 100%, 100% 100%;
+}
+
+/* Organic hand-drawn rosy-graphite pencil box edges */
+.pencil-frame {
+  border: 1.75px solid rgba(114, 52, 65, 0.68);
+  border-radius: 3px 16px 5px 14px / 13px 4px 14px 4px;
+  box-shadow:
+    4px 5px 0 rgba(178, 69, 90, 0.11),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.72);
+}
+
+.pencil-frame-alt {
+  border: 1.75px solid rgba(114, 52, 65, 0.68);
+  border-radius: 15px 4px 14px 3px / 4px 14px 3px 13px;
+  box-shadow:
+    -4px 5px 0 rgba(178, 69, 90, 0.11),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.72);
+}
+
+.pencil-button {
+  border: 1.5px solid rgba(114, 52, 65, 0.78);
+  border-radius: 11px 3px 10px 4px / 4px 11px 3px 10px;
+  transition: transform 180ms cubic-bezier(0.16, 1, 0.3, 1), background-color 180ms ease, box-shadow 180ms ease;
+}
+
+.pencil-button:hover {
+  transform: translate(-1px, -1px) rotate(-0.4deg);
+  box-shadow: 2px 3px 0 rgba(178, 69, 90, 0.22);
+}
+
+.pencil-button:active {
+  transform: translate(1px, 1px);
+  box-shadow: 0 0 0 rgba(178, 69, 90, 0.22);
+}
+
+/* Soft blush masking tape strip */
+.masking-tape {
+  background: rgba(242, 204, 213, 0.78);
+  border: 1px dashed rgba(145, 72, 88, 0.36);
+  box-shadow: 0 1px 2px rgba(92, 42, 54, 0.08);
+}
+
+/* 3D Diary Opening Perspective */
+.diary-stage {
+  perspective: 2400px;
+}
+
+.diary-book {
+  transform-style: preserve-3d;
+}
+
+.diary-cover-leaf {
+  transform-origin: left center;
+  transform-style: preserve-3d;
+  transition: transform 1.15s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.diary-cover-leaf.is-open {
+  transform: rotateY(-172deg);
+}
+
+.diary-cover-front,
+.diary-cover-back {
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+
+.diary-cover-back {
+  transform: rotateY(180deg);
+}
+
+/* Stacked rosy-cream paper edges along right side of closed book */
+.diary-page-edges {
+  background: repeating-linear-gradient(
+    to right,
+    #fff7f8 0px,
+    #fff7f8 2px,
+    #e8cdd3 2px,
+    #e8cdd3 3px
+  );
+}
+
+/* Popping Doodle Burst Animation (compositor-only: transform & opacity) */
+@keyframes doodlePopOut {
+  0% {
+    opacity: 0;
+    transform: translate(0px, 0px) scale(0.28) rotate(0deg);
+  }
+  58% {
+    opacity: 1;
+    transform: translate(var(--dx), var(--dy)) scale(1.12) rotate(var(--rot));
+  }
+  82% {
+    opacity: 1;
+    transform: translate(calc(var(--dx) * 0.94), calc(var(--dy) * 0.94)) scale(0.96) rotate(calc(var(--rot) * 0.92));
+  }
+  100% {
+    opacity: 0.96;
+    transform: translate(var(--dx), var(--dy)) scale(1) rotate(var(--rot));
+  }
+}
+
+@keyframes doodleFloatIdle {
+  0%, 100% {
+    transform: translate(var(--dx), var(--dy)) scale(1) rotate(var(--rot));
+  }
+  50% {
+    transform: translate(calc(var(--dx) + var(--fx, 3px)), calc(var(--dy) + var(--fy, -5px))) scale(1.04) rotate(calc(var(--rot) + 4deg));
+  }
+}
+
+.doodle-piece {
+  opacity: 0;
+  transform-origin: center;
+  will-change: transform, opacity;
+}
+
+.doodle-burst-active .doodle-piece {
+  animation:
+    doodlePopOut 0.72s cubic-bezier(0.22, 1.35, 0.36, 1) forwards,
+    doodleFloatIdle 4.6s ease-in-out infinite;
+  animation-delay: var(--delay, 0ms), calc(var(--delay, 0ms) + 760ms);
+}
+
+/* Hovering 2D Pencil Butterfly wing flap */
+@keyframes butterflyFlap {
+  0%, 100% {
+    transform: scaleX(1) scaleY(1);
+  }
+  50% {
+    transform: scaleX(0.28) scaleY(1.05);
+  }
+}
+
+.butterfly-wings {
+  transform-origin: center center;
+  animation: butterflyFlap 0.34s ease-in-out infinite;
+}
+
+/* Soft paper grain overlay */
+.paper-grain-overlay {
+  pointer-events: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.04'/%3E%3C/svg%3E");
+}
+
+/* Soft rosy nostalgic filter on photos */
+.sketch-tint {
+  filter: contrast(1.01) saturate(0.96) sepia(0.05);
+}
+
+/* Reduced motion compliance */
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
+  .diary-cover-leaf {
+    transition-duration: 0.01ms !important;
+  }
+
+  .doodle-burst-active .doodle-piece {
+    animation: none !important;
+    opacity: 0.9;
+    transform: translate(var(--dx), var(--dy)) scale(1) rotate(var(--rot));
+  }
+
+  .butterfly-wings {
+    animation: none !important;
+  }
+}

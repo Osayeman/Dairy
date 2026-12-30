@@ -1,0 +1,224 @@
+{
+  "entities": {
+    "Diary": {
+      "title": "Diary",
+      "description": "Cover settings, intro dedication, and editable closing remark for the memory sketchpad.",
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "Main diary title displayed on cover and hero page."
+        },
+        "subtitle": {
+          "type": "string",
+          "maxLength": 300,
+          "description": "Short subtitle under the diary title."
+        },
+        "coverOwner": {
+          "type": "string",
+          "maxLength": 60,
+          "description": "Edition or owner label on the cover."
+        },
+        "coverYear": {
+          "type": "string",
+          "maxLength": 20,
+          "description": "Year label displayed on the cover."
+        },
+        "dedication": {
+          "type": "string",
+          "maxLength": 240,
+          "description": "Short dedication shown inside the opening cover."
+        },
+        "closingHeading": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "Heading of the closing remark letter."
+        },
+        "closingMessage": {
+          "type": "string",
+          "maxLength": 1500,
+          "description": "Heartfelt closing message at the end of the map journey."
+        },
+        "closingSignature": {
+          "type": "string",
+          "maxLength": 80,
+          "description": "Signature line under the closing message."
+        },
+        "closingDate": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "Date label under the closing signature."
+        },
+        "isPublished": {
+          "type": "boolean",
+          "description": "Whether the diary is publicly viewable."
+        },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "UID of the admin who last updated the diary."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the last diary update."
+        }
+      },
+      "required": [
+        "title",
+        "subtitle",
+        "coverOwner",
+        "coverYear",
+        "dedication",
+        "closingHeading",
+        "closingMessage",
+        "closingSignature",
+        "closingDate",
+        "isPublished",
+        "updatedBy",
+        "updatedAt"
+      ]
+    },
+    "Memory": {
+      "title": "Memory",
+      "description": "One of the 12 memory stops along the scrollable sketchpad map journey.",
+      "type": "object",
+      "properties": {
+        "slotNumber": {
+          "type": "number",
+          "description": "Stop number from 1 to 12."
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "Short title for the memory."
+        },
+        "date": {
+          "type": "string",
+          "maxLength": 50,
+          "description": "Display date text beside the memory."
+        },
+        "location": {
+          "type": "string",
+          "maxLength": 80,
+          "description": "Short location or sub-note beside the memory."
+        },
+        "caption": {
+          "type": "string",
+          "maxLength": 600,
+          "description": "Story caption shown beside the memory frame."
+        },
+        "doodleTheme": {
+          "type": "string",
+          "enum": ["love", "crazy", "excited", "fun", "laugh", "cute"],
+          "description": "Switchable popping doodle animation theme behind the frame."
+        },
+        "mediaType": {
+          "type": "string",
+          "enum": ["image", "video", "sketch-svg", "empty"],
+          "description": "Type of visual displayed inside the frame."
+        },
+        "mediaSrc": {
+          "type": "string",
+          "maxLength": 500,
+          "pattern": "^(|https://.*|/src/assets/images/.*)$",
+          "description": "Safe external HTTPS media URL or built-in sketch asset path."
+        },
+        "sketchScene": {
+          "type": "string",
+          "enum": [
+            "",
+            "sunset-pier",
+            "lantern-rooftop",
+            "morning-bakery",
+            "autumn-bicycle",
+            "vinyl-evening",
+            "seaside-shells",
+            "winter-cocoa"
+          ],
+          "description": "Built-in inline SVG sketch scene identifier."
+        },
+        "tilt": {
+          "type": "number",
+          "description": "Subtle frame rotation angle in degrees (-5 to 5)."
+        },
+        "isPublished": {
+          "type": "boolean",
+          "description": "Whether the memory stop is publicly viewable."
+        },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "UID of the admin who last updated this memory."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the last memory update."
+        }
+      },
+      "required": [
+        "slotNumber",
+        "title",
+        "date",
+        "location",
+        "caption",
+        "doodleTheme",
+        "mediaType",
+        "mediaSrc",
+        "sketchScene",
+        "tilt",
+        "isPublished",
+        "updatedBy",
+        "updatedAt"
+      ]
+    },
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Allowlisted admin UID record for diary editing access.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "label": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "addedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "label", "addedBy", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/diaries/{diaryId}": {
+      "schema": { "$ref": "#/entities/Diary" },
+      "description": "Stores main diary cover settings and closing remark (doc ID: main)."
+    },
+    "/diaries/{diaryId}/memories/{memoryId}": {
+      "schema": { "$ref": "#/entities/Memory" },
+      "description": "Stores the 12 memory stops belonging to a diary (doc IDs: memory-01 through memory-12)."
+    },
+    "/admins/{adminUid}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Stores additional admin UIDs allowed to manage the diary."
+    }
+  }
+}

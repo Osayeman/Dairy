@@ -1,0 +1,203 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: default-deny everything not explicitly matched below.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ------------------------------------------------------------------
+    // Reusable Global Security Primitives
+    // ------------------------------------------------------------------
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isVerifiedEmail() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isVerifiedEmail() && (
+        request.auth.token.email == 'kingbarry334@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isValidMediaSrc(url) {
+      return url is string &&
+        url.size() <= 500 && (
+          url == '' ||
+          url.matches('^https://.*') ||
+          url.matches('^/src/assets/images/.*')
+        );
+    }
+
+    // ------------------------------------------------------------------
+    // Validation Blueprints (synchronized with firebase-blueprint.json)
+    // ------------------------------------------------------------------
+    function isValidDiary(data) {
+      return data.keys().hasAll([
+          'title', 'subtitle', 'coverOwner', 'coverYear', 'dedication',
+          'closingHeading', 'closingMessage', 'closingSignature', 'closingDate',
+          'isPublished', 'updatedBy', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'title', 'subtitle', 'coverOwner', 'coverYear', 'dedication',
+          'closingHeading', 'closingMessage', 'closingSignature', 'closingDate',
+          'isPublished', 'updatedBy', 'updatedAt'
+        ]) &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 100 &&
+        data.subtitle is string && data.subtitle.size() <= 300 &&
+        data.coverOwner is string && data.coverOwner.size() <= 60 &&
+        data.coverYear is string && data.coverYear.size() <= 20 &&
+        data.dedication is string && data.dedication.size() <= 240 &&
+        data.closingHeading is string && data.closingHeading.size() >= 1 && data.closingHeading.size() <= 100 &&
+        data.closingMessage is string && data.closingMessage.size() <= 1500 &&
+        data.closingSignature is string && data.closingSignature.size() <= 80 &&
+        data.closingDate is string && data.closingDate.size() <= 40 &&
+        data.isPublished is bool &&
+        data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128 &&
+        data.updatedBy == request.auth.uid &&
+        data.updatedAt == request.time;
+    }
+
+    function isValidMemory(data) {
+      return data.keys().hasAll([
+          'slotNumber', 'title', 'date', 'location', 'caption',
+          'doodleTheme', 'mediaType', 'mediaSrc', 'sketchScene', 'tilt',
+          'isPublished', 'updatedBy', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'slotNumber', 'title', 'date', 'location', 'caption',
+          'doodleTheme', 'mediaType', 'mediaSrc', 'sketchScene', 'tilt',
+          'isPublished', 'updatedBy', 'updatedAt'
+        ]) &&
+        data.slotNumber is number && data.slotNumber >= 1 && data.slotNumber <= 12 &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 100 &&
+        data.date is string && data.date.size() <= 50 &&
+        data.location is string && data.location.size() <= 80 &&
+        data.caption is string && data.caption.size() <= 600 &&
+        data.doodleTheme in ['love', 'crazy', 'excited', 'fun', 'laugh', 'cute'] &&
+        data.mediaType in ['image', 'video', 'sketch-svg', 'empty'] &&
+        isValidMediaSrc(data.mediaSrc) &&
+        data.sketchScene in [
+          '', 'sunset-pier', 'lantern-rooftop', 'morning-bakery',
+          'autumn-bicycle', 'vinyl-evening', 'seaside-shells', 'winter-cocoa'
+        ] &&
+        data.tilt is number && data.tilt >= -5 && data.tilt <= 5 &&
+        data.isPublished is bool &&
+        data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128 &&
+        data.updatedBy == request.auth.uid &&
+        data.updatedAt == request.time;
+    }
+
+    function isValidAdminRecord(data, adminUid) {
+      return data.keys().hasAll(['uid', 'label', 'addedBy', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'label', 'addedBy', 'createdAt']) &&
+        isValidId(data.uid) &&
+        data.uid == adminUid &&
+        data.label is string && data.label.size() <= 80 &&
+        data.addedBy is string && data.addedBy.size() >= 1 && data.addedBy.size() <= 128 &&
+        data.addedBy == request.auth.uid &&
+        data.createdAt == request.time;
+    }
+
+    // ------------------------------------------------------------------
+    // /diaries/{diaryId} — Cover settings & closing remark (no PII)
+    // ------------------------------------------------------------------
+    match /diaries/{diaryId} {
+      allow get: if isValidId(diaryId) && (resource == null || existing().isPublished == true || isAdmin());
+      allow list: if existing().isPublished == true || isAdmin();
+
+      allow create: if isSignedIn() &&
+        isValidId(diaryId) &&
+        diaryId == 'main' &&
+        isValidDiary(incoming()) &&
+        isAdmin();
+
+      allow update: if isSignedIn() &&
+        isValidId(diaryId) &&
+        isValidDiary(incoming()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'subtitle', 'coverOwner', 'coverYear', 'dedication',
+          'closingHeading', 'closingMessage', 'closingSignature', 'closingDate',
+          'isPublished', 'updatedBy', 'updatedAt'
+        ]) &&
+        isAdmin();
+
+      allow delete: if isSignedIn() && isValidId(diaryId) && isAdmin();
+
+      // ----------------------------------------------------------------
+      // /diaries/{diaryId}/memories/{memoryId} — 12 Memory Storyboard Stops
+      // ----------------------------------------------------------------
+      match /memories/{memoryId} {
+        allow get: if isValidId(diaryId) && isValidId(memoryId) && (resource == null || existing().isPublished == true || isAdmin());
+        allow list: if existing().isPublished == true || isAdmin();
+
+        allow create: if isSignedIn() &&
+          isValidId(diaryId) &&
+          isValidId(memoryId) &&
+          isValidMemory(incoming()) &&
+          exists(/databases/$(database)/documents/diaries/$(diaryId)) &&
+          isAdmin();
+
+        allow update: if isSignedIn() &&
+          isValidId(diaryId) &&
+          isValidId(memoryId) &&
+          isValidMemory(incoming()) &&
+          incoming().slotNumber == existing().slotNumber &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'date', 'location', 'caption',
+            'doodleTheme', 'mediaType', 'mediaSrc', 'sketchScene', 'tilt',
+            'isPublished', 'updatedBy', 'updatedAt'
+          ]) &&
+          exists(/databases/$(database)/documents/diaries/$(diaryId)) &&
+          isAdmin();
+
+        allow delete: if isSignedIn() &&
+          isValidId(diaryId) &&
+          isValidId(memoryId) &&
+          isAdmin();
+      }
+    }
+
+    // ------------------------------------------------------------------
+    // /admins/{adminUid} — Admin Allowlist (strictly restricted to admins)
+    // ------------------------------------------------------------------
+    match /admins/{adminUid} {
+      allow get: if isSignedIn() && isValidId(adminUid) && (request.auth.uid == adminUid || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isSignedIn() &&
+        isValidId(adminUid) &&
+        isValidAdminRecord(incoming(), adminUid) &&
+        isAdmin();
+
+      allow update: if isSignedIn() &&
+        isValidId(adminUid) &&
+        isValidAdminRecord(incoming(), adminUid) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().addedBy == existing().addedBy &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['label']) &&
+        isAdmin();
+
+      allow delete: if isSignedIn() && isValidId(adminUid) && isAdmin();
+    }
+  }
+}
