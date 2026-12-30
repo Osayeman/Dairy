@@ -25,8 +25,8 @@ function verifyAdminPassword(candidate: string): boolean {
   if (typeof candidate !== 'string' || candidate.length === 0 || candidate.length > 128) {
     return false;
   }
-  const envPass = process.env.ADMIN_PASSWORD;
-  if (envPass && envPass.length > 0) {
+  const envPass = (process.env.ADMIN_PASSWORD || '').trim();
+  if (envPass.length > 0) {
     const a = crypto.scryptSync(candidate, DEFAULT_SALT, 32);
     const b = crypto.scryptSync(envPass, DEFAULT_SALT, 32);
     return crypto.timingSafeEqual(a, b);

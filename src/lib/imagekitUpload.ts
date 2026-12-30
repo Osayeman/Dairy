@@ -37,15 +37,40 @@ export async function fetchImageKitStatus(): Promise<ImageKitStatus> {
 }
 
 export async function verifyAdminPasswordOnServer(password: string): Promise<string> {
-  const res = await fetch('/api/admin/verify', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ password }),
-  });
-  const data = (await res.json().catch(() => ({}))) as { token?: string; error?: string };
-  if (!res.ok || !data.token) {
-    throw new Error(data.error || 'Incorrect password.');
+  let res: Response;
+  try {
+    res = await fetch('/api/admin/verify', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ password }),
+    });
+  } catch {
+    throw new Error('Could not reach the server to verify your password. Please try again.');
   }
+
+  const contentType = res.headers.get('content-type') || '';
+  const isJson = contentType.includes('application/json');
+  const data = isJson
+    ? ((await res.json().catch(() => ({}))) as { token?: string; error?: string })
+    : {};
+
+  if (res.status === 401) {
+    throw new Error(
+      'Incorrect password. Double-check for typos (or use your ADMIN_PASSWORD secret if you set one).'
+    );
+  }
+
+  if (res.status === 429) {
+    throw new Error(data.error || 'Too many attempts. Please wait a minute and try again.');
+  }
+
+  if (!res.ok || !isJson || !data.token) {
+    throw new Error(
+      data.error ||
+        `Password service is unavailable (HTTP ${res.status}). Make sure the app server is running.`
+    );
+  }
+
   return data.token;
 }
 

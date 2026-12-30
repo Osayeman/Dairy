@@ -2,6 +2,8 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   Check,
   Download,
+  Eye,
+  EyeOff,
   Image as ImageIcon,
   Lock,
   RotateCcw,
@@ -72,6 +74,7 @@ export const AdminStudioDrawer: React.FC<AdminStudioDrawerProps> = ({
   // Password-only admin unlock verified by server (Bearer token held only in React memory)
   const unlocked = Boolean(adminToken);
   const [passwordInput, setPasswordInput] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [passwordError, setPasswordError] = useState('');
   const [verifying, setVerifying] = useState(false);
 
@@ -96,6 +99,7 @@ export const AdminStudioDrawer: React.FC<AdminStudioDrawerProps> = ({
       setErrorNote('');
       setPasswordError('');
       setPasswordInput('');
+      setShowPassword(false);
       fetchImageKitStatus().then((st) => setImageKitReady(st.configured));
       document.body.style.overflow = 'hidden';
     } else {
@@ -382,19 +386,30 @@ export const AdminStudioDrawer: React.FC<AdminStudioDrawerProps> = ({
             <p className="text-sm text-[#6e4f56] max-w-xs mt-2 mb-6 leading-relaxed">
               No sign-in needed. Enter the password to edit your front cover, memories, doodles, and closing letter.
             </p>
-            <input
-              type="password"
-              inputMode="numeric"
-              value={passwordInput}
-              onChange={(e) => {
-                setPasswordInput(e.target.value);
-                if (passwordError) setPasswordError('');
-              }}
-              placeholder="Enter password"
-              className="w-full max-w-xs px-4 py-2.5 bg-[#fffafb] border border-[#b2455a]/45 rounded-md text-sm text-center tracking-widest mb-3"
-              autoFocus
-            />
-            {passwordError && <p className="text-xs text-[#b2455a] mb-3">{passwordError}</p>}
+            <div className="relative w-full max-w-xs mb-3">
+              <input
+                type={showPassword ? 'text' : 'password'}
+                inputMode="numeric"
+                autoComplete="current-password"
+                value={passwordInput}
+                onChange={(e) => {
+                  setPasswordInput(e.target.value);
+                  if (passwordError) setPasswordError('');
+                }}
+                placeholder="Enter password"
+                className="w-full px-10 py-2.5 bg-[#fffafb] border border-[#b2455a]/45 rounded-md text-sm text-center tracking-widest"
+                autoFocus
+              />
+              <button
+                type="button"
+                onClick={() => setShowPassword((prev) => !prev)}
+                aria-label={showPassword ? 'Hide password' : 'Show password'}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-[#8e364a]/70 hover:text-[#8e364a] transition-colors cursor-pointer"
+              >
+                {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+              </button>
+            </div>
+            {passwordError && <p className="text-xs text-[#b2455a] max-w-xs mb-3 leading-relaxed">{passwordError}</p>}
             <button
               type="submit"
               disabled={verifying}
