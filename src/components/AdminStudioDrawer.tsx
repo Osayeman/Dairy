@@ -27,6 +27,7 @@ import { EmptySketchPlaceholder, SketchSceneArt } from './SketchSceneArt';
 import { deleteMediaBlob, getMediaBlob, saveMediaBlob } from '../lib/mediaDb';
 import { LIMITS } from '../lib/diaryValidation';
 import {
+  STATIC_SESSION_TOKEN,
   fetchImageKitStatus,
   uploadFileToImageKit,
   validateUploadFile,
@@ -187,7 +188,7 @@ export const AdminStudioDrawer: React.FC<AdminStudioDrawerProps> = ({
     setUploadProgress(0);
 
     try {
-      if (imageKitReady && adminToken) {
+      if (imageKitReady && adminToken && adminToken !== STATIC_SESSION_TOKEN) {
         const uploaded = await uploadFileToImageKit(
           file,
           adminToken,

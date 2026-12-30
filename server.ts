@@ -19,7 +19,7 @@ const TOKEN_TTL_MS = 8 * 60 * 60 * 1000; // 8 hours
 // Optional server-side password check. Uses ADMIN_PASSWORD when configured in Secrets;
 // falls back to scrypt check of the user-requested starter passcode when unset.
 const DEFAULT_SALT = 'doodle-memories-v1';
-const DEFAULT_PASS_DERIVED = crypto.scryptSync('2007', DEFAULT_SALT, 32);
+const DEFAULT_PASS_DERIVED = crypto.scryptSync('20021', DEFAULT_SALT, 32);
 
 function verifyAdminPassword(candidate: string): boolean {
   if (typeof candidate !== 'string' || candidate.length === 0 || candidate.length > 128) {

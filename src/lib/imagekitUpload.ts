@@ -22,10 +22,38 @@ export interface UploadedMediaResult {
   mediaType: 'image' | 'video';
 }
 
+export const STATIC_SESSION_TOKEN = 'static-local-only';
+const STATIC_PASS_SALT = 'doodle-memories-static-v1';
+const STATIC_PASS_DIGEST = '196e6edfdb600a8e9f5c6a7086d018aae135ce07c147afbfea3042f865cc41a1';
+
+function constantTimeHexEqual(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) {
+    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+async function verifyStaticAdminPassword(password: string): Promise<boolean> {
+  if (!password || password.length > 128 || !globalThis.crypto?.subtle) {
+    return false;
+  }
+  const encoded = new TextEncoder().encode(`${STATIC_PASS_SALT}:${password}`);
+  const hashBuffer = await globalThis.crypto.subtle.digest('SHA-256', encoded);
+  const hashHex = Array.from(new Uint8Array(hashBuffer))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+  return constantTimeHexEqual(hashHex, STATIC_PASS_DIGEST);
+}
+
 export async function fetchImageKitStatus(): Promise<ImageKitStatus> {
   try {
     const res = await fetch('/api/imagekit/status');
-    if (!res.ok) return { configured: false, maxFileSize: MAX_UPLOAD_BYTES };
+    const contentType = res.headers.get('content-type') || '';
+    if (!res.ok || !contentType.includes('application/json')) {
+      return { configured: false, maxFileSize: MAX_UPLOAD_BYTES };
+    }
     const data = (await res.json()) as Partial<ImageKitStatus>;
     return {
       configured: Boolean(data.configured),
@@ -37,7 +65,7 @@ export async function fetchImageKitStatus(): Promise<ImageKitStatus> {
 }
 
 export async function verifyAdminPasswordOnServer(password: string): Promise<string> {
-  let res: Response;
+  let res: Response | null = null;
   try {
     res = await fetch('/api/admin/verify', {
       method: 'POST',
@@ -45,33 +73,44 @@ export async function verifyAdminPasswordOnServer(password: string): Promise<str
       body: JSON.stringify({ password }),
     });
   } catch {
-    throw new Error('Could not reach the server to verify your password. Please try again.');
+    res = null;
   }
 
-  const contentType = res.headers.get('content-type') || '';
-  const isJson = contentType.includes('application/json');
-  const data = isJson
-    ? ((await res.json().catch(() => ({}))) as { token?: string; error?: string })
-    : {};
+  if (res) {
+    const contentType = res.headers.get('content-type') || '';
+    const isJson = contentType.includes('application/json');
+    const data = isJson
+      ? ((await res.json().catch(() => ({}))) as { token?: string; error?: string })
+      : {};
 
-  if (res.status === 401) {
-    throw new Error(
-      'Incorrect password. Double-check for typos (or use your ADMIN_PASSWORD secret if you set one).'
-    );
+    // Always trust explicit JSON rejections or rate limits from the live backend.
+    if (res.status === 401 && isJson && typeof data.error === 'string') {
+      throw new Error(
+        'Incorrect password. Double-check for typos (or use your ADMIN_PASSWORD secret if you set one).'
+      );
+    }
+
+    if (res.status === 429 && isJson && typeof data.error === 'string') {
+      throw new Error(data.error);
+    }
+
+    if (res.ok && isJson && data.token) {
+      return data.token;
+    }
   }
 
-  if (res.status === 429) {
-    throw new Error(data.error || 'Too many attempts. Please wait a minute and try again.');
+  // On static/edge hosts (e.g. EdgeOne Pages) where the Node backend route isn't served
+  // or returns a proxy error (403/404/405/500/502/503/HTML), verify against the salted
+  // local digest so the browser-side editor still unlocks cleanly.
+  if (!globalThis.crypto?.subtle) {
+    throw new Error('Password check requires HTTPS or the app server.');
   }
 
-  if (!res.ok || !isJson || !data.token) {
-    throw new Error(
-      data.error ||
-        `Password service is unavailable (HTTP ${res.status}). Make sure the app server is running.`
-    );
+  const ok = await verifyStaticAdminPassword(password);
+  if (!ok) {
+    throw new Error('Incorrect password. Please try again.');
   }
-
-  return data.token;
+  return STATIC_SESSION_TOKEN;
 }
 
 export function validateUploadFile(file: File): { ok: true; mediaType: 'image' | 'video' } | { ok: false; error: string } {
