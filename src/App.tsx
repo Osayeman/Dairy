@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowDown, Pencil } from 'lucide-react';
+import { ArrowDown, Pause, Pencil } from 'lucide-react';
 import { ClosingRemark, DiarySettings, DiaryState, MemoryItem } from './types';
 import { DEFAULT_DIARY_STATE, STORAGE_KEY } from './data/defaultDiary';
 import { DiaryCoverOpening } from './components/DiaryCoverOpening';
@@ -9,7 +9,12 @@ import { MediaLightbox } from './components/MediaLightbox';
 import { AdminStudioDrawer } from './components/AdminStudioDrawer';
 import { JourneyMapNav } from './components/JourneyMapNav';
 import { ClosingRemarkSection } from './components/ClosingRemarkSection';
-import { clearAllMediaBlobs, getMediaBlob } from './lib/mediaDb';
+import { clearAllMediaBlobs, deleteMediaBlob, getMediaBlob } from './lib/mediaDb';
+import {
+  STATIC_SESSION_TOKEN,
+  fetchImageKitStatus,
+  uploadFileToImageKit,
+} from './lib/imagekitUpload';
 import { testConnection } from './lib/firebase';
 import {
   saveDiarySettingsToCloud,
@@ -58,7 +63,15 @@ export default function App() {
 
   const [activeStop, setActiveStop] = useState(1);
   const [mapProgress, setMapProgress] = useState(0);
+  const [autoScrolling, setAutoScrolling] = useState(false);
   const journeyRef = useRef<HTMLDivElement | null>(null);
+  const trailPathRef = useRef<SVGPathElement | null>(null);
+  const activeStopRef = useRef<number>(1);
+  const mapProgressBucketRef = useRef<number>(0);
+  const autoScrollFrameRef = useRef<number | null>(null);
+  const autoScrollPosRef = useRef<number>(0);
+  const autoScrollLastTimeRef = useRef<number>(0);
+  const resumeAutoScrollRef = useRef<boolean>(false);
   const diaryRef = useRef<DiaryState>(diary);
   diaryRef.current = diary;
 
@@ -131,7 +144,7 @@ export default function App() {
     }
   }, [diary]);
 
-  // Track scroll progress along the elongated winding rosy map journey SVG path
+  // Track scroll progress along the winding rosy map trail SVG with minimal React re-renders
   useEffect(() => {
     let ticking = false;
     const handleScroll = () => {
@@ -144,7 +157,19 @@ export default function App() {
           const viewportMid = window.innerHeight * 0.45;
           const total = Math.max(1, rect.height - 200);
           const traveled = viewportMid - rect.top;
-          setMapProgress(Math.max(0, Math.min(1, traveled / total)));
+          const nextProgress = Math.max(0, Math.min(1, traveled / total));
+
+          // Update SVG trail stroke directly on DOM node — zero React re-render per frame
+          if (trailPathRef.current) {
+            trailPathRef.current.setAttribute('stroke-dashoffset', String(1 - nextProgress));
+          }
+
+          // Only notify the side compass rail when progress moves by >= 1.5%
+          const bucket = Math.round(nextProgress * 66);
+          if (bucket !== mapProgressBucketRef.current) {
+            mapProgressBucketRef.current = bucket;
+            setMapProgress(nextProgress);
+          }
         }
 
         const stops = document.querySelectorAll<HTMLElement>('[data-memory-stop]');
@@ -166,7 +191,10 @@ export default function App() {
             closest = 13;
           }
         }
-        setActiveStop(closest);
+        if (closest !== activeStopRef.current) {
+          activeStopRef.current = closest;
+          setActiveStop(closest);
+        }
         ticking = false;
       });
     };
@@ -218,7 +246,66 @@ export default function App() {
 
   const handleSyncAllToCloud = () => {
     if (!adminPasscode) return;
-    runCloudWrite(() => syncFullDiaryToCloud(diaryRef.current, adminPasscode));
+    runCloudWrite(async () => {
+      const current = diaryRef.current;
+      const localOnly = current.memories.filter((m) => m.indexedDbKey && !m.mediaSrc);
+
+      let nextMemories = current.memories;
+      const unmigratedSlots: number[] = [];
+
+      if (localOnly.length > 0) {
+        const ikStatus = await fetchImageKitStatus();
+        const canUploadIk =
+          ikStatus.configured && Boolean(adminToken) && adminToken !== STATIC_SESSION_TOKEN;
+
+        if (canUploadIk) {
+          const updatedList = [...current.memories];
+          for (const mem of localOnly) {
+            if (!mem.indexedDbKey) continue;
+            const blob = await getMediaBlob(mem.indexedDbKey).catch(() => null);
+            if (!blob) {
+              unmigratedSlots.push(mem.id);
+              continue;
+            }
+            const ext = blob.type.startsWith('video/') ? 'mp4' : 'jpg';
+            const filename = mem.mediaName || `memory-${String(mem.id).padStart(2, '0')}.${ext}`;
+            const file = new File([blob], filename, {
+              type: blob.type || (mem.mediaType === 'video' ? 'video/mp4' : 'image/jpeg'),
+            });
+            const uploaded = await uploadFileToImageKit(file, adminToken, mem.id);
+            await deleteMediaBlob(mem.indexedDbKey).catch(() => {});
+            const idx = updatedList.findIndex((x) => x.id === mem.id);
+            if (idx >= 0) {
+              updatedList[idx] = {
+                ...updatedList[idx],
+                mediaType: uploaded.mediaType,
+                mediaSrc: uploaded.url,
+                indexedDbKey: undefined,
+                mediaName: uploaded.name,
+              };
+            }
+          }
+          nextMemories = updatedList;
+          const nextState: DiaryState = { ...current, memories: nextMemories };
+          diaryRef.current = nextState;
+          setDiary(nextState);
+        } else {
+          unmigratedSlots.push(...localOnly.map((m) => m.id));
+        }
+      }
+
+      const finalState: DiaryState = { ...diaryRef.current, memories: nextMemories };
+      await syncFullDiaryToCloud(finalState, adminPasscode);
+
+      if (unmigratedSlots.length > 0) {
+        const list = unmigratedSlots.map((n) => `Stop ${String(n).padStart(2, '0')}`).join(', ');
+        throw new Error(
+          `Texts synced, but ${list} ${
+            unmigratedSlots.length === 1 ? 'is' : 'are'
+          } stored on this device only. Add ImageKit env vars on this host (or upload from AI Studio) to sync media.`
+        );
+      }
+    });
   };
 
   const scheduleMetaSave = (nextSettings: DiarySettings, nextClosing: ClosingRemark) => {
@@ -319,6 +406,7 @@ export default function App() {
   };
 
   const handleOpenEdit = (memoryId: number) => {
+    resumeAutoScrollRef.current = false;
     setAdminMemoryId(memoryId);
     setAdminTab('memories');
     setAdminOpen(true);
@@ -329,9 +417,21 @@ export default function App() {
       URL.revokeObjectURL(lightboxState.resolvedUrl);
     }
     setLightboxState(null);
+    if (resumeAutoScrollRef.current && !coverOpen && !adminOpen) {
+      resumeAutoScrollRef.current = false;
+      window.requestAnimationFrame(() => {
+        setAutoScrolling(true);
+      });
+    }
   };
 
   const handleInspect = (memory: MemoryItem, resolvedUrl: string) => {
+    if (autoScrolling) {
+      resumeAutoScrollRef.current = true;
+      setAutoScrolling(false);
+    } else {
+      resumeAutoScrollRef.current = false;
+    }
     setLightboxState({ memory, resolvedUrl, isOwnedBlob: false });
   };
 
@@ -355,7 +455,108 @@ export default function App() {
     setLightboxState({ memory: nextMem, resolvedUrl: url, isOwnedBlob });
   };
 
+  const stopAutoScroll = () => {
+    setAutoScrolling(false);
+  };
+
+  // Smooth rAF auto-scroll loop at a comfortable normal reading pace
+  useEffect(() => {
+    if (!autoScrolling) {
+      if (autoScrollFrameRef.current !== null) {
+        window.cancelAnimationFrame(autoScrollFrameRef.current);
+        autoScrollFrameRef.current = null;
+      }
+      return;
+    }
+
+    const AUTO_SCROLL_PX_PER_SEC = 90;
+    const prevScrollBehavior = document.documentElement.style.scrollBehavior;
+    document.documentElement.style.scrollBehavior = 'auto';
+    const scroller = document.scrollingElement || document.documentElement;
+    autoScrollPosRef.current = scroller.scrollTop;
+    autoScrollLastTimeRef.current = performance.now();
+
+    const step = (now: number) => {
+      const dt = Math.min(50, Math.max(0, now - autoScrollLastTimeRef.current));
+      autoScrollLastTimeRef.current = now;
+
+      const maxScroll = Math.max(0, scroller.scrollHeight - window.innerHeight);
+      if (autoScrollPosRef.current >= maxScroll - 1) {
+        scroller.scrollTop = maxScroll;
+        setAutoScrolling(false);
+        return;
+      }
+
+      autoScrollPosRef.current = Math.min(
+        maxScroll,
+        autoScrollPosRef.current + (AUTO_SCROLL_PX_PER_SEC * dt) / 1000
+      );
+      scroller.scrollTop = autoScrollPosRef.current;
+      autoScrollFrameRef.current = window.requestAnimationFrame(step);
+    };
+
+    autoScrollFrameRef.current = window.requestAnimationFrame(step);
+
+    const cancelOnUserAction = () => setAutoScrolling(false);
+    const cancelOnKey = (e: KeyboardEvent) => {
+      if (
+        e.key === 'ArrowDown' ||
+        e.key === 'ArrowUp' ||
+        e.key === 'PageDown' ||
+        e.key === 'PageUp' ||
+        e.key === 'Home' ||
+        e.key === 'End' ||
+        e.key === ' ' ||
+        e.key === 'Escape'
+      ) {
+        setAutoScrolling(false);
+      }
+    };
+
+    window.addEventListener('wheel', cancelOnUserAction, { passive: true });
+    window.addEventListener('touchmove', cancelOnUserAction, { passive: true });
+    window.addEventListener('keydown', cancelOnKey);
+
+    return () => {
+      if (autoScrollFrameRef.current !== null) {
+        window.cancelAnimationFrame(autoScrollFrameRef.current);
+        autoScrollFrameRef.current = null;
+      }
+      document.documentElement.style.scrollBehavior = prevScrollBehavior;
+      window.removeEventListener('wheel', cancelOnUserAction);
+      window.removeEventListener('touchmove', cancelOnUserAction);
+      window.removeEventListener('keydown', cancelOnKey);
+    };
+  }, [autoScrolling]);
+
+  // Pause auto-scroll whenever an overlay opens
+  useEffect(() => {
+    if (coverOpen || adminOpen) {
+      resumeAutoScrollRef.current = false;
+      setAutoScrolling(false);
+    } else if (lightboxState) {
+      setAutoScrolling(false);
+    }
+  }, [coverOpen, adminOpen, lightboxState]);
+
+  const handleBeginJourney = () => {
+    if (autoScrolling) {
+      setAutoScrolling(false);
+      return;
+    }
+    const prefersReduced =
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    if (prefersReduced) {
+      const el = document.getElementById('memory-1');
+      if (el) el.scrollIntoView({ behavior: 'auto' });
+      return;
+    }
+    setAutoScrolling(true);
+  };
+
   const scrollToSection = (id: string) => {
+    stopAutoScroll();
     const el = document.getElementById(id);
     if (el) el.scrollIntoView({ behavior: 'smooth' });
   };
@@ -486,11 +687,15 @@ export default function App() {
           <div className="mt-9 flex flex-wrap items-center justify-center gap-5">
             <button
               type="button"
-              onClick={() => scrollToSection('memory-1')}
+              onClick={handleBeginJourney}
               className="pencil-button inline-flex items-center gap-2 bg-[#fffafb] text-[#3a2429] px-6 py-2.5 text-sm font-medium whitespace-nowrap cursor-pointer"
             >
-              <span>Begin Map Journey</span>
-              <ArrowDown className="w-4 h-4 text-[#9e3b4b]" />
+              <span>{autoScrolling ? 'Pause Journey' : 'Begin Map Journey'}</span>
+              {autoScrolling ? (
+                <Pause className="w-4 h-4 text-[#9e3b4b]" />
+              ) : (
+                <ArrowDown className="w-4 h-4 text-[#9e3b4b]" />
+              )}
             </button>
             {isAdminUnlocked && (
               <button
@@ -537,6 +742,7 @@ export default function App() {
               vectorEffect="non-scaling-stroke"
             />
             <path
+              ref={trailPathRef}
               d={mapPathD}
               fill="none"
               stroke="#9e3b4b"
@@ -544,7 +750,7 @@ export default function App() {
               strokeWidth="1.75"
               pathLength={1}
               strokeDasharray={1}
-              strokeDashoffset={1 - mapProgress}
+              strokeDashoffset={1}
               vectorEffect="non-scaling-stroke"
             />
           </svg>
@@ -589,6 +795,21 @@ export default function App() {
           DoodleMemories · 12 stops · Synced live for all visitors
         </p>
       </footer>
+
+      {/* Floating Pause button shown only while auto-scrolling */}
+      {autoScrolling && (
+        <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-40">
+          <button
+            type="button"
+            onClick={stopAutoScroll}
+            aria-label="Pause auto scroll"
+            className="pencil-button inline-flex items-center gap-2 bg-[#fffafb]/95 backdrop-blur-sm text-[#8e364a] border-[#9e3b4b]/55 px-4 py-2 text-xs font-medium shadow-md whitespace-nowrap cursor-pointer hover:bg-[#f7e6ea]"
+          >
+            <Pause className="w-3.5 h-3.5" />
+            <span>Pause scroll</span>
+          </button>
+        </div>
+      )}
 
       {/* Fullscreen Lightbox */}
       <MediaLightbox

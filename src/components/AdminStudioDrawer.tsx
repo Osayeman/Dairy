@@ -266,6 +266,64 @@ export const AdminStudioDrawer: React.FC<AdminStudioDrawerProps> = ({
     }
   };
 
+  const handlePromoteLocalToImageKit = async () => {
+    if (!activeMemory?.indexedDbKey) return;
+    setErrorNote('');
+    setUploading(true);
+    setUploadProgress(0);
+    try {
+      const st = await fetchImageKitStatus();
+      setImageKitReady(st.configured);
+      if (!st.configured) {
+        setErrorNote(
+          'ImageKit is not connected on this host yet. Add IMAGEKIT_PUBLIC_KEY, IMAGEKIT_PRIVATE_KEY, and IMAGEKIT_URL_ENDPOINT in EdgeOne Environment Variables and redeploy.'
+        );
+        return;
+      }
+      if (!adminToken || adminToken === STATIC_SESSION_TOKEN) {
+        setErrorNote('Please unlock Admin Studio again to authorize your ImageKit upload.');
+        return;
+      }
+      const blob = await getMediaBlob(activeMemory.indexedDbKey).catch(() => null);
+      if (!blob) {
+        setErrorNote('Local file not found on this device. Please re-select the photo or video.');
+        return;
+      }
+      const ext = blob.type.startsWith('video/') ? 'mp4' : 'jpg';
+      const file = new File(
+        [blob],
+        activeMemory.mediaName || `memory-${String(activeMemory.id).padStart(2, '0')}.${ext}`,
+        { type: blob.type || (activeMemory.mediaType === 'video' ? 'video/mp4' : 'image/jpeg') }
+      );
+      const uploaded = await uploadFileToImageKit(
+        file,
+        adminToken,
+        activeMemory.id,
+        (pct) => setUploadProgress(pct)
+      );
+      await deleteMediaBlob(activeMemory.indexedDbKey).catch(() => {});
+      setUrlInput(uploaded.url);
+      setUrlType(uploaded.mediaType);
+      onUpdateMemory(
+        {
+          ...activeMemory,
+          mediaType: uploaded.mediaType,
+          mediaSrc: uploaded.url,
+          indexedDbKey: undefined,
+          mediaName: uploaded.name,
+        },
+        true
+      );
+      setPreviewKey((k) => k + 1);
+      flashNote('Uploaded to ImageKit & synced for all visitors');
+    } catch (err) {
+      setErrorNote(err instanceof Error ? err.message : 'ImageKit upload failed.');
+    } finally {
+      setUploading(false);
+      setUploadProgress(0);
+    }
+  };
+
   const handleApplyUrl = () => {
     const trimmed = urlInput.trim();
     if (!trimmed || !activeMemory) return;
@@ -488,14 +546,19 @@ export const AdminStudioDrawer: React.FC<AdminStudioDrawerProps> = ({
                 </span>
               )}
               {(errorNote || syncStatus === 'error') && (
-                <span className="pb-3 text-xs text-[#b2455a] truncate">
-                  {errorNote || syncError || 'Sync failed'}
+                <span className="pb-3 text-xs text-[#b2455a] whitespace-nowrap shrink-0">
+                  Needs attention
                 </span>
               )}
             </div>
 
             {/* Scrollable Body */}
             <div className="flex-1 overflow-y-auto p-6 space-y-6">
+              {(errorNote || (syncStatus === 'error' && syncError)) && (
+                <div className="bg-[#fff4f2] border border-[#b2455a]/45 rounded-md p-3.5 text-xs text-[#8e364a] leading-relaxed">
+                  {errorNote || syncError}
+                </div>
+              )}
               {hasCloudDiary === false && (
                 <div className="bg-[#f7e6ea]/85 border border-[#9e3b4b]/35 rounded-md p-4 flex flex-wrap items-center justify-between gap-3">
                   <p className="text-xs text-[#3a2429] leading-relaxed max-w-sm">
@@ -520,23 +583,33 @@ export const AdminStudioDrawer: React.FC<AdminStudioDrawerProps> = ({
                   <div>
                     <p className="text-xs font-mono text-[#6e4f56] mb-2">Select memory stop (01–12)</p>
                     <div className="grid grid-cols-6 sm:grid-cols-12 gap-1.5">
-                      {state.memories.map((m) => (
-                        <button
-                          key={m.id}
-                          type="button"
-                          onClick={() => {
-                            setSelectedId(m.id);
-                            setPreviewKey((k) => k + 1);
-                          }}
-                          className={`py-2 text-xs font-mono tabular-nums rounded-md border transition-colors cursor-pointer ${
-                            m.id === selectedId
-                              ? 'bg-[#9e3b4b] text-[#fffafb] border-[#6d2432]'
-                              : 'bg-[#fffafb] text-[#3a2429] border-[#b2455a]/25 hover:border-[#9e3b4b]'
-                          }`}
-                        >
-                          {String(m.id).padStart(2, '0')}
-                        </button>
-                      ))}
+                      {state.memories.map((m) => {
+                        const isDeviceOnly = Boolean(m.indexedDbKey && !m.mediaSrc);
+                        return (
+                          <button
+                            key={m.id}
+                            type="button"
+                            onClick={() => {
+                              setSelectedId(m.id);
+                              setPreviewKey((k) => k + 1);
+                            }}
+                            title={isDeviceOnly ? `Stop ${String(m.id).padStart(2, '0')} (device only — not synced yet)` : undefined}
+                            className={`relative py-2 text-xs font-mono tabular-nums rounded-md border transition-colors cursor-pointer ${
+                              m.id === selectedId
+                                ? 'bg-[#9e3b4b] text-[#fffafb] border-[#6d2432]'
+                                : 'bg-[#fffafb] text-[#3a2429] border-[#b2455a]/25 hover:border-[#9e3b4b]'
+                            }`}
+                          >
+                            {String(m.id).padStart(2, '0')}
+                            {isDeviceOnly && (
+                              <span
+                                className="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-[#c96245] border border-[#fffafb]"
+                                aria-hidden="true"
+                              />
+                            )}
+                          </button>
+                        );
+                      })}
                     </div>
                   </div>
 
@@ -625,6 +698,23 @@ export const AdminStudioDrawer: React.FC<AdminStudioDrawerProps> = ({
                         ? 'ImageKit is connected — uploaded photos and videos (up to 20 MB) are stored on ImageKit and their https:// link is saved automatically for every visitor.'
                         : 'ImageKit is not connected on this host yet. Add IMAGEKIT_PUBLIC_KEY, IMAGEKIT_PRIVATE_KEY, and IMAGEKIT_URL_ENDPOINT in your host environment variables (EdgeOne Pages) or upload from your AI Studio app so photos and videos show for all visitors.'}
                     </p>
+                    {activeMemory.indexedDbKey && !activeMemory.mediaSrc && (
+                      <div className="bg-[#f7e6ea]/90 border border-[#c96245]/45 rounded-md p-3 flex flex-wrap items-center justify-between gap-2.5">
+                        <p className="text-[11px] text-[#3a2429] leading-snug max-w-sm">
+                          This file is stored on this device only — other visitors cannot see it yet.
+                        </p>
+                        {imageKitReady && (
+                          <button
+                            type="button"
+                            disabled={uploading}
+                            onClick={handlePromoteLocalToImageKit}
+                            className="pencil-button bg-[#9e3b4b] hover:bg-[#872f3e] text-[#fffafb] border-[#6d2432] px-3 py-1.5 text-[11px] font-medium whitespace-nowrap cursor-pointer disabled:opacity-60"
+                          >
+                            Upload to ImageKit &amp; Sync
+                          </button>
+                        )}
+                      </div>
+                    )}
                     {activeMemory.mediaSrc && activeMemory.mediaSrc.startsWith('https://') && (
                       <p className="text-[11px] font-mono text-[#5d7a5b] truncate">
                         Cloud media link saved: {activeMemory.mediaSrc}

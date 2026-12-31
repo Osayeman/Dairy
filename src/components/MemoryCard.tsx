@@ -17,7 +17,7 @@ interface MemoryCardProps {
  * Single memory stop along the winding map journey.
  * Alternates frame left / caption right (and vice versa) with popping 2D doodles behind the frame.
  */
-export const MemoryCard: React.FC<MemoryCardProps> = ({ memory, index, canEdit = false, onInspect, onEdit }) => {
+export const MemoryCard: React.FC<MemoryCardProps> = React.memo(({ memory, index, canEdit = false, onInspect, onEdit }) => {
   const cardRef = useRef<HTMLElement | null>(null);
   const [inView, setInView] = useState(false);
   const [replayKey, setReplayKey] = useState(0);
@@ -280,4 +280,6 @@ export const MemoryCard: React.FC<MemoryCardProps> = ({ memory, index, canEdit =
       </div>
     </article>
   );
-};
+});
+
+MemoryCard.displayName = 'MemoryCard';
