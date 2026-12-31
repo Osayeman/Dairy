@@ -39,7 +39,7 @@ export const ClosingRemarkSection: React.FC<ClosingRemarkSectionProps> = ({
       </div>
 
       {/* Hand-drawn rosy love letter sheet */}
-      <div className="relative max-w-2xl mx-auto bg-[#fffafb] pencil-frame p-9 sm:p-16 text-center">
+      <div className="relative w-full max-w-2xl mx-auto bg-[#fffafb] pencil-frame p-6 sm:p-14 text-center break-words">
         {/* Corner botanical pencil flourishes */}
         <svg
           className="pointer-events-none absolute top-3 left-3 w-11 h-11 text-[#b2455a]/45"
@@ -63,13 +63,13 @@ export const ClosingRemarkSection: React.FC<ClosingRemarkSectionProps> = ({
         </svg>
 
         <h2
-          className="font-sketch text-4xl sm:text-5xl font-bold text-[#3a2429] leading-[1.06] mb-6"
+          className="font-sketch text-4xl sm:text-5xl font-bold text-[#3a2429] leading-[1.06] mb-6 break-words"
           style={{ textWrap: 'balance' }}
         >
           {closingRemark.heading}
         </h2>
 
-        <p className="text-base sm:text-[17px] text-[#54373e] leading-[1.88] max-w-xl mx-auto whitespace-pre-line">
+        <p className="text-base sm:text-[17px] text-[#54373e] leading-[1.88] max-w-xl mx-auto whitespace-pre-line break-words">
           {closingRemark.message}
         </p>
 
@@ -81,7 +81,7 @@ export const ClosingRemarkSection: React.FC<ClosingRemarkSectionProps> = ({
           <span className="w-12 h-px bg-[#b2455a]/35" />
         </div>
 
-        <p className="font-sketch text-3xl text-[#8e364a]">{closingRemark.signature}</p>
+        <p className="font-sketch text-3xl text-[#8e364a] break-words">{closingRemark.signature}</p>
         {closingRemark.date && (
           <p className="font-mono text-xs text-[#937078] mt-1">{closingRemark.date}</p>
         )}

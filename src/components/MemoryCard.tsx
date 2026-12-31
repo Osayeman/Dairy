@@ -4,11 +4,13 @@ import { DOODLE_THEMES, MemoryItem } from '../types';
 import { PoppingDoodles } from './PoppingDoodles';
 import { EmptySketchPlaceholder, SketchSceneArt } from './SketchSceneArt';
 import { getMediaBlob } from '../lib/mediaDb';
+import { getOptimizedImageUrl, getVideoPosterUrl } from '../lib/imagekitUrl';
 
 interface MemoryCardProps {
   memory: MemoryItem;
   index: number; // 0..11
   canEdit?: boolean;
+  pauseVideo?: boolean;
   onInspect: (memory: MemoryItem, resolvedUrl: string) => void;
   onEdit: (memoryId: number) => void;
 }
@@ -17,143 +19,220 @@ interface MemoryCardProps {
  * Single memory stop along the winding map journey.
  * Alternates frame left / caption right (and vice versa) with popping 2D doodles behind the frame.
  */
-export const MemoryCard: React.FC<MemoryCardProps> = React.memo(({ memory, index, canEdit = false, onInspect, onEdit }) => {
-  const cardRef = useRef<HTMLElement | null>(null);
-  const [inView, setInView] = useState(false);
-  const [replayKey, setReplayKey] = useState(0);
-  const [resolvedUrl, setResolvedUrl] = useState<string>('');
-  const [imgError, setImgError] = useState(false);
+export const MemoryCard: React.FC<MemoryCardProps> = React.memo(
+  ({ memory, index, canEdit = false, pauseVideo = false, onInspect, onEdit }) => {
+    const cardRef = useRef<HTMLElement | null>(null);
+    const videoRef = useRef<HTMLVideoElement | null>(null);
+    const [inView, setInView] = useState(false);
+    const [isOnScreen, setIsOnScreen] = useState(index < 2);
+    const [isNearScreen, setIsNearScreen] = useState(index < 2);
+    const [replayKey, setReplayKey] = useState(0);
+    const [resolvedUrl, setResolvedUrl] = useState<string>('');
+    const [useRawFallback, setUseRawFallback] = useState(false);
+    const [mediaReady, setMediaReady] = useState(false);
+    const [imgError, setImgError] = useState(false);
 
-  const isEven = index % 2 === 0;
-  const doodleMeta = DOODLE_THEMES.find((d) => d.id === memory.doodleTheme) ?? DOODLE_THEMES[0];
+    const isEven = index % 2 === 0;
+    const doodleMeta = DOODLE_THEMES.find((d) => d.id === memory.doodleTheme) ?? DOODLE_THEMES[0];
 
-  // Trigger popping doodle burst when scrolled into view
-  useEffect(() => {
-    const node = cardRef.current;
-    if (!node) return;
-    const observer = new IntersectionObserver(
-      (entries) => {
-        entries.forEach((entry) => {
-          if (entry.isIntersecting) {
-            setInView(true);
+    // Trigger popping doodle burst and track on-screen visibility for smooth play/pause
+    useEffect(() => {
+      const node = cardRef.current;
+      if (!node) return;
+      const onScreenObserver = new IntersectionObserver(
+        (entries) => {
+          entries.forEach((entry) => {
+            setIsOnScreen(entry.isIntersecting);
+            if (entry.isIntersecting && entry.intersectionRatio >= 0.22) {
+              setInView(true);
+            }
+          });
+        },
+        { threshold: [0, 0.22], rootMargin: '80px 0px 80px 0px' }
+      );
+      onScreenObserver.observe(node);
+
+      const preloadObserver = new IntersectionObserver(
+        (entries) => {
+          if (entries.some((e) => e.isIntersecting)) {
+            setIsNearScreen(true);
+            preloadObserver.disconnect();
           }
-        });
-      },
-      { threshold: 0.28, rootMargin: '0px 0px -60px 0px' }
-    );
-    observer.observe(node);
-    return () => observer.disconnect();
-  }, []);
+        },
+        { rootMargin: '550px 0px 550px 0px' }
+      );
+      preloadObserver.observe(node);
 
-  // Resolve media URL from IndexedDB blob or direct mediaSrc
-  useEffect(() => {
-    let active = true;
-    let objectUrl: string | null = null;
-    setImgError(false);
+      return () => {
+        onScreenObserver.disconnect();
+        preloadObserver.disconnect();
+      };
+    }, []);
 
-    if (memory.indexedDbKey) {
-      getMediaBlob(memory.indexedDbKey)
-        .then((blob) => {
-          if (!active) return;
-          if (blob) {
-            objectUrl = URL.createObjectURL(blob);
-            setResolvedUrl(objectUrl);
-          } else {
-            setResolvedUrl(memory.mediaSrc || '');
-          }
-        })
-        .catch(() => {
-          if (active) setResolvedUrl(memory.mediaSrc || '');
-        });
-    } else {
-      setResolvedUrl(memory.mediaSrc || '');
-    }
+    // Resolve media URL from IndexedDB blob or direct mediaSrc
+    useEffect(() => {
+      let active = true;
+      let objectUrl: string | null = null;
+      setImgError(false);
+      setUseRawFallback(false);
+      setMediaReady(false);
 
-    return () => {
-      active = false;
-      if (objectUrl) {
-        URL.revokeObjectURL(objectUrl);
+      if (memory.indexedDbKey) {
+        getMediaBlob(memory.indexedDbKey)
+          .then((blob) => {
+            if (!active) return;
+            if (blob) {
+              objectUrl = URL.createObjectURL(blob);
+              setResolvedUrl(objectUrl);
+            } else {
+              setResolvedUrl(memory.mediaSrc || '');
+            }
+          })
+          .catch(() => {
+            if (active) setResolvedUrl(memory.mediaSrc || '');
+          });
+      } else {
+        setResolvedUrl(memory.mediaSrc || '');
       }
+
+      return () => {
+        active = false;
+        if (objectUrl) {
+          URL.revokeObjectURL(objectUrl);
+        }
+      };
+    }, [memory.indexedDbKey, memory.mediaSrc]);
+
+    // Play video strictly when visible on screen and lightbox is closed; pause off-screen to avoid lag
+    useEffect(() => {
+      const vid = videoRef.current;
+      if (!vid || memory.mediaType !== 'video' || !resolvedUrl) return;
+      if (vid.readyState >= 2) {
+        setMediaReady(true);
+      }
+      if (isOnScreen && !pauseVideo) {
+        const playPromise = vid.play();
+        if (playPromise && typeof playPromise.catch === 'function') {
+          playPromise.catch(() => {
+            // Autoplay blocked by browser policy — poster/frame stays cleanly visible
+          });
+        }
+      } else {
+        vid.pause();
+      }
+    }, [isOnScreen, pauseVideo, memory.mediaType, resolvedUrl]);
+
+    const handleReplayPop = (e: React.MouseEvent) => {
+      e.stopPropagation();
+      setInView(true);
+      setReplayKey((k) => k + 1);
     };
-  }, [memory.indexedDbKey, memory.mediaSrc]);
 
-  const handleReplayPop = (e: React.MouseEvent) => {
-    e.stopPropagation();
-    setInView(true);
-    setReplayKey((k) => k + 1);
-  };
+    const cardImageUrl =
+      memory.mediaType === 'image' && resolvedUrl
+        ? useRawFallback
+          ? resolvedUrl
+          : getOptimizedImageUrl(resolvedUrl, 'card')
+        : '';
 
-  const renderMediaContent = () => {
-    if (memory.mediaType === 'video' && resolvedUrl) {
-      return (
-        <div className="relative w-full h-full bg-[#2a2623]">
-          <video
-            src={resolvedUrl}
-            muted
-            loop
-            playsInline
-            autoPlay
-            className="w-full h-full object-cover"
-          />
-          <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/55 via-transparent to-transparent" />
-          <div className="pointer-events-none absolute bottom-3 left-3 inline-flex items-center gap-1.5 text-xs text-[#fcfaf4]">
-            <Play className="w-3.5 h-3.5 fill-current" />
-            <span>Video memory</span>
+    const videoPosterUrl =
+      memory.mediaType === 'video' && resolvedUrl ? getVideoPosterUrl(resolvedUrl) : undefined;
+
+    const renderMediaContent = () => {
+      if (memory.mediaType === 'video' && resolvedUrl) {
+        return (
+          <div className={`relative w-full h-full ${!mediaReady ? 'media-shimmer' : 'bg-[#2a2623]'}`}>
+            <video
+              ref={videoRef}
+              src={isNearScreen ? resolvedUrl : undefined}
+              poster={videoPosterUrl}
+              muted
+              loop
+              playsInline
+              preload={isOnScreen ? 'auto' : isNearScreen ? 'metadata' : 'none'}
+              onLoadedData={() => setMediaReady(true)}
+              onCanPlay={() => setMediaReady(true)}
+              className={`w-full h-full object-cover transition-opacity duration-300 ${
+                mediaReady || videoPosterUrl ? 'opacity-100' : 'opacity-0'
+              }`}
+            />
+            <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/55 via-transparent to-transparent" />
+            <div className="pointer-events-none absolute bottom-3 left-3 inline-flex items-center gap-1.5 text-xs text-[#fcfaf4]">
+              <Play className="w-3.5 h-3.5 fill-current" />
+              <span>Video memory</span>
+            </div>
           </div>
-        </div>
-      );
-    }
+        );
+      }
 
-    if (memory.mediaType === 'image' && resolvedUrl && !imgError) {
-      return (
-        <img
-          src={resolvedUrl}
-          alt={memory.title}
-          referrerPolicy="no-referrer"
-          onError={() => setImgError(true)}
-          className="w-full h-full object-cover sketch-tint transition-transform duration-500 group-hover:scale-[1.03]"
-        />
-      );
-    }
+      if (memory.mediaType === 'image' && cardImageUrl && !imgError) {
+        return (
+          <div className={`relative w-full h-full ${!mediaReady ? 'media-shimmer' : 'bg-[#f7e6ea]'}`}>
+            <img
+              src={cardImageUrl}
+              alt={memory.title}
+              loading={index < 2 ? 'eager' : 'lazy'}
+              decoding="async"
+              fetchPriority={index === 0 ? 'high' : 'auto'}
+              referrerPolicy="no-referrer"
+              onLoad={() => setMediaReady(true)}
+              onError={() => {
+                if (!useRawFallback && cardImageUrl !== resolvedUrl) {
+                  setUseRawFallback(true);
+                } else {
+                  setImgError(true);
+                  setMediaReady(true);
+                }
+              }}
+              className={`w-full h-full object-cover sketch-tint transition-opacity duration-300 group-hover:scale-[1.03] ${
+                mediaReady ? 'opacity-100' : 'opacity-0'
+              }`}
+            />
+          </div>
+        );
+      }
 
-    if (memory.mediaType === 'sketch-svg' && memory.sketchScene) {
-      return <SketchSceneArt scene={memory.sketchScene} title={memory.title} />;
-    }
+      if (memory.mediaType === 'sketch-svg' && memory.sketchScene) {
+        return <SketchSceneArt scene={memory.sketchScene} title={memory.title} />;
+      }
 
-    return <EmptySketchPlaceholder slotId={memory.id} />;
-  };
+      return <EmptySketchPlaceholder slotId={memory.id} />;
+    };
 
-  return (
-    <article
-      ref={cardRef}
-      id={`memory-${memory.id}`}
-      data-memory-stop={memory.id}
-      className="relative scroll-mt-24 py-24 sm:py-32 md:py-44"
-    >
-      {/* Center map trail pin node (visible on desktop alternating layout) */}
-      <div
-        className="hidden lg:flex absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-10 w-11 h-11 rounded-full bg-[#fff7f8] border-[1.75px] border-[#9e3b4b] items-center justify-center shadow-[0_2px_10px_rgba(178,69,90,0.16)]"
-        aria-hidden="true"
+    return (
+      <article
+        ref={cardRef}
+        id={`memory-${memory.id}`}
+        data-memory-stop={memory.id}
+        className="relative scroll-mt-24 py-24 sm:py-32 md:py-44"
       >
-        <span className="font-mono text-xs font-medium text-[#8e364a] tabular-nums">
-          {String(memory.id).padStart(2, '0')}
-        </span>
-      </div>
-
-      <div
-        className={`relative grid grid-cols-1 lg:grid-cols-2 gap-12 lg:gap-24 items-center ${
-          isEven ? '' : 'lg:[direction:rtl]'
-        }`}
-      >
-        {/* Photo / Video Frame + Popping Doodles */}
+        {/* Center map trail pin node (visible on desktop alternating layout) */}
         <div
-          className="relative mx-auto w-full max-w-[470px] lg:[direction:ltr]"
-          onMouseEnter={() => {
-            setInView(true);
-          }}
+          className="hidden lg:flex absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-10 w-11 h-11 rounded-full bg-[#fff7f8] border-[1.75px] border-[#9e3b4b] items-center justify-center shadow-[0_2px_10px_rgba(178,69,90,0.16)]"
+          aria-hidden="true"
         >
-          {/* Popping doodles burst from BEHIND the placeholder */}
-          <PoppingDoodles theme={memory.doodleTheme} active={inView} replayKey={replayKey} />
+          <span className="font-mono text-xs font-medium text-[#8e364a] tabular-nums">
+            {String(memory.id).padStart(2, '0')}
+          </span>
+        </div>
+
+        <div className="relative grid grid-cols-1 lg:grid-cols-2 gap-12 lg:gap-24 items-center">
+          {/* Photo / Video Frame + Popping Doodles */}
+          <div
+            className={`relative mx-auto w-full min-w-0 max-w-[470px] px-2 sm:px-0 ${
+              isEven ? 'lg:order-1' : 'lg:order-2'
+            }`}
+            onMouseEnter={() => {
+              setInView(true);
+            }}
+          >
+            {/* Popping doodles burst from BEHIND the placeholder; pause idle loop when off-screen */}
+            <PoppingDoodles
+              theme={memory.doodleTheme}
+              active={inView}
+              paused={!isOnScreen}
+              replayKey={replayKey}
+            />
 
           {/* Polaroid-Sketchbook Frame */}
           <div
@@ -207,8 +286,8 @@ export const MemoryCard: React.FC<MemoryCardProps> = React.memo(({ memory, index
 
         {/* Caption, Date & Story Details beside the frame */}
         <div
-          className={`relative z-10 max-w-md mx-auto lg:mx-0 lg:[direction:ltr] ${
-            isEven ? 'lg:pl-8 text-left' : 'lg:pr-8 lg:text-right'
+          className={`relative z-10 w-full min-w-0 max-w-md mx-auto lg:mx-0 break-words ${
+            isEven ? 'lg:order-2 lg:pl-8 text-left' : 'lg:order-1 lg:pr-8 lg:ml-auto lg:text-right'
           }`}
         >
           {/* Quiet unboxed metadata line (zero pills!) */}
@@ -226,7 +305,7 @@ export const MemoryCard: React.FC<MemoryCardProps> = React.memo(({ memory, index
             )}
           </div>
 
-          <h3 className="font-sketch text-4xl sm:text-[44px] font-bold text-[#3a2429] leading-[1.04] mb-4">
+          <h3 className="font-sketch text-4xl sm:text-[44px] font-bold text-[#3a2429] leading-[1.04] mb-4 break-words">
             {memory.title || `Memory ${String(memory.id).padStart(2, '0')}`}
           </h3>
 

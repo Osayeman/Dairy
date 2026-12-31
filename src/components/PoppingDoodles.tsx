@@ -4,6 +4,7 @@ import { DoodleTheme } from '../types';
 interface PoppingDoodlesProps {
   theme: DoodleTheme;
   active: boolean;
+  paused?: boolean;
   /** Increment to force a fresh burst replay */
   replayKey?: number;
 }
@@ -614,36 +615,42 @@ function getDoodlesForTheme(theme: DoodleTheme): DoodleSpec[] {
   }
 }
 
-export const PoppingDoodles: React.FC<PoppingDoodlesProps> = ({ theme, active, replayKey = 0 }) => {
-  const pieces = getDoodlesForTheme(theme);
+export const PoppingDoodles: React.FC<PoppingDoodlesProps> = React.memo(
+  ({ theme, active, paused = false, replayKey = 0 }) => {
+    const pieces = React.useMemo(() => getDoodlesForTheme(theme), [theme]);
 
-  return (
-    <div
-      key={`${theme}-${replayKey}`}
-      className={`pointer-events-none absolute -inset-2 z-0 ${active ? 'doodle-burst-active' : ''}`}
-      aria-hidden="true"
-    >
-      {pieces.map((p) => (
-        <div
-          key={p.id}
-          className="doodle-piece absolute"
-          style={
-            {
-              ...p.anchor,
-              width: p.size,
-              height: p.size,
-              '--dx': p.dx,
-              '--dy': p.dy,
-              '--rot': p.rot,
-              '--delay': p.delay,
-              '--fx': p.fx,
-              '--fy': p.fy,
-            } as React.CSSProperties
-          }
-        >
-          {p.render()}
-        </div>
-      ))}
-    </div>
-  );
-};
+    return (
+      <div
+        key={`${theme}-${replayKey}`}
+        className={`pointer-events-none absolute inset-0 sm:-inset-1 lg:-inset-2 z-0 ${
+          active ? 'doodle-burst-active' : ''
+        } ${paused ? 'doodle-paused' : ''}`}
+        aria-hidden="true"
+      >
+        {pieces.map((p) => (
+          <div
+            key={p.id}
+            className="doodle-piece absolute"
+            style={
+              {
+                ...p.anchor,
+                width: p.size,
+                height: p.size,
+                '--dx': p.dx,
+                '--dy': p.dy,
+                '--rot': p.rot,
+                '--delay': p.delay,
+                '--fx': p.fx,
+                '--fy': p.fy,
+              } as React.CSSProperties
+            }
+          >
+            {p.render()}
+          </div>
+        ))}
+      </div>
+    );
+  }
+);
+
+PoppingDoodles.displayName = 'PoppingDoodles';

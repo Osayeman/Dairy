@@ -25,15 +25,27 @@
     background-color: var(--color-paper);
     color: var(--color-ink);
     font-family: var(--font-serif);
+    overflow-x: clip;
+    max-width: 100%;
+    overscroll-behavior-x: none;
   }
 
   body {
     margin: 0;
     min-height: 100vh;
+    width: 100%;
+    max-width: 100%;
     background-color: var(--color-paper);
     color: var(--color-ink);
-    overflow-x: hidden;
+    overflow-x: clip;
+    overscroll-behavior-x: none;
     -webkit-font-smoothing: antialiased;
+  }
+
+  #root {
+    width: 100%;
+    max-width: 100%;
+    overflow-x: clip;
   }
 
   button,
@@ -141,6 +153,29 @@
   );
 }
 
+/* Responsive doodle spread so popping doodles stay centered on screen on mobile & desktop */
+:root {
+  --doodle-spread-x: 0.34;
+  --doodle-spread-y: 0.65;
+  --doodle-scale: 0.78;
+}
+
+@media (min-width: 640px) {
+  :root {
+    --doodle-spread-x: 0.78;
+    --doodle-spread-y: 0.88;
+    --doodle-scale: 0.92;
+  }
+}
+
+@media (min-width: 1024px) {
+  :root {
+    --doodle-spread-x: 1;
+    --doodle-spread-y: 1;
+    --doodle-scale: 1;
+  }
+}
+
 /* Popping Doodle Burst Animation (compositor-only: transform & opacity) */
 @keyframes doodlePopOut {
   0% {
@@ -149,24 +184,24 @@
   }
   58% {
     opacity: 1;
-    transform: translate(var(--dx), var(--dy)) scale(1.12) rotate(var(--rot));
+    transform: translate(calc(var(--dx) * var(--doodle-spread-x)), calc(var(--dy) * var(--doodle-spread-y))) scale(calc(1.12 * var(--doodle-scale))) rotate(var(--rot));
   }
   82% {
     opacity: 1;
-    transform: translate(calc(var(--dx) * 0.94), calc(var(--dy) * 0.94)) scale(0.96) rotate(calc(var(--rot) * 0.92));
+    transform: translate(calc(var(--dx) * var(--doodle-spread-x) * 0.94), calc(var(--dy) * var(--doodle-spread-y) * 0.94)) scale(calc(0.96 * var(--doodle-scale))) rotate(calc(var(--rot) * 0.92));
   }
   100% {
     opacity: 0.96;
-    transform: translate(var(--dx), var(--dy)) scale(1) rotate(var(--rot));
+    transform: translate(calc(var(--dx) * var(--doodle-spread-x)), calc(var(--dy) * var(--doodle-spread-y))) scale(var(--doodle-scale)) rotate(var(--rot));
   }
 }
 
 @keyframes doodleFloatIdle {
   0%, 100% {
-    transform: translate(var(--dx), var(--dy)) scale(1) rotate(var(--rot));
+    transform: translate(calc(var(--dx) * var(--doodle-spread-x)), calc(var(--dy) * var(--doodle-spread-y))) scale(var(--doodle-scale)) rotate(var(--rot));
   }
   50% {
-    transform: translate(calc(var(--dx) + var(--fx, 3px)), calc(var(--dy) + var(--fy, -5px))) scale(1.04) rotate(calc(var(--rot) + 4deg));
+    transform: translate(calc(var(--dx) * var(--doodle-spread-x) + var(--fx, 3px) * var(--doodle-spread-x)), calc(var(--dy) * var(--doodle-spread-y) + var(--fy, -5px) * var(--doodle-spread-y))) scale(calc(1.04 * var(--doodle-scale))) rotate(calc(var(--rot) + 4deg));
   }
 }
 
@@ -181,6 +216,31 @@
     doodlePopOut 0.72s cubic-bezier(0.22, 1.35, 0.36, 1) forwards,
     doodleFloatIdle 4.6s ease-in-out infinite;
   animation-delay: var(--delay, 0ms), calc(var(--delay, 0ms) + 760ms);
+}
+
+.doodle-paused .doodle-piece {
+  animation-play-state: paused !important;
+}
+
+/* Soft rosy loading shimmer for media frames while loading */
+@keyframes mediaShimmer {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
+}
+
+.media-shimmer {
+  background: linear-gradient(
+    90deg,
+    #f7e6ea 25%,
+    #fff4f6 50%,
+    #f7e6ea 75%
+  );
+  background-size: 200% 100%;
+  animation: mediaShimmer 1.6s ease-in-out infinite;
 }
 
 /* Hovering 2D Pencil Butterfly wing flap */
@@ -222,7 +282,7 @@
   .doodle-burst-active .doodle-piece {
     animation: none !important;
     opacity: 0.9;
-    transform: translate(var(--dx), var(--dy)) scale(1) rotate(var(--rot));
+    transform: translate(calc(var(--dx) * var(--doodle-spread-x)), calc(var(--dy) * var(--doodle-spread-y))) scale(var(--doodle-scale)) rotate(var(--rot));
   }
 
   .butterfly-wings {

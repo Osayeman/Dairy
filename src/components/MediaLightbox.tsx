@@ -1,7 +1,8 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { ChevronLeft, ChevronRight, Pencil, X } from 'lucide-react';
 import { DOODLE_THEMES, MemoryItem } from '../types';
 import { EmptySketchPlaceholder, SketchSceneArt } from './SketchSceneArt';
+import { getOptimizedImageUrl, getVideoPosterUrl } from '../lib/imagekitUrl';
 
 interface MediaLightboxProps {
   memory: MemoryItem | null;
@@ -20,6 +21,14 @@ export const MediaLightbox: React.FC<MediaLightboxProps> = ({
   onNavigate,
   onEdit,
 }) => {
+  const [useRawFallback, setUseRawFallback] = useState(false);
+  const [hiResLoaded, setHiResLoaded] = useState(false);
+
+  useEffect(() => {
+    setUseRawFallback(false);
+    setHiResLoaded(false);
+  }, [memory?.id, resolvedUrl]);
+
   useEffect(() => {
     if (!memory) return;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -38,6 +47,18 @@ export const MediaLightbox: React.FC<MediaLightboxProps> = ({
   if (!memory) return null;
 
   const doodleMeta = DOODLE_THEMES.find((d) => d.id === memory.doodleTheme);
+  const previewImageUrl =
+    memory.mediaType === 'image' && resolvedUrl
+      ? getOptimizedImageUrl(resolvedUrl, 'card')
+      : '';
+  const hiResImageUrl =
+    memory.mediaType === 'image' && resolvedUrl
+      ? useRawFallback
+        ? resolvedUrl
+        : getOptimizedImageUrl(resolvedUrl, 'lightbox')
+      : '';
+  const videoPosterUrl =
+    memory.mediaType === 'video' && resolvedUrl ? getVideoPosterUrl(resolvedUrl) : undefined;
 
   return (
     <div
@@ -86,16 +107,48 @@ export const MediaLightbox: React.FC<MediaLightboxProps> = ({
         onClick={(e) => e.stopPropagation()}
         className="relative w-full max-w-4xl bg-[#fffafb] pencil-frame p-4 sm:p-6 max-h-[90vh] overflow-y-auto"
       >
-        <div className="aspect-[4/3] w-full overflow-hidden border border-[#b2455a]/25 bg-[#f7e6ea]">
+        <div className="relative aspect-[4/3] w-full overflow-hidden border border-[#b2455a]/25 bg-[#f7e6ea]">
           {memory.mediaType === 'video' && resolvedUrl ? (
-            <video src={resolvedUrl} controls autoPlay playsInline className="w-full h-full object-contain bg-black" />
-          ) : memory.mediaType === 'image' && resolvedUrl ? (
-            <img
+            <video
+              key={resolvedUrl}
               src={resolvedUrl}
-              alt={memory.title}
-              referrerPolicy="no-referrer"
-              className="w-full h-full object-contain bg-[#fcf3f4]"
+              poster={videoPosterUrl}
+              controls
+              autoPlay
+              playsInline
+              preload="auto"
+              className="w-full h-full object-contain bg-black"
             />
+          ) : memory.mediaType === 'image' && resolvedUrl ? (
+            <>
+              {/* Show already-cached card image instantly while larger view finishes loading */}
+              {previewImageUrl && !hiResLoaded && previewImageUrl !== hiResImageUrl && (
+                <img
+                  src={previewImageUrl}
+                  alt=""
+                  aria-hidden="true"
+                  referrerPolicy="no-referrer"
+                  className="absolute inset-0 w-full h-full object-contain bg-[#fcf3f4]"
+                />
+              )}
+              <img
+                src={hiResImageUrl}
+                alt={memory.title}
+                decoding="async"
+                referrerPolicy="no-referrer"
+                onLoad={() => setHiResLoaded(true)}
+                onError={() => {
+                  if (!useRawFallback && hiResImageUrl !== resolvedUrl) {
+                    setUseRawFallback(true);
+                  } else {
+                    setHiResLoaded(true);
+                  }
+                }}
+                className={`relative w-full h-full object-contain bg-[#fcf3f4] transition-opacity duration-200 ${
+                  hiResLoaded || previewImageUrl === hiResImageUrl ? 'opacity-100' : 'opacity-0'
+                }`}
+              />
+            </>
           ) : memory.mediaType === 'sketch-svg' && memory.sketchScene ? (
             <SketchSceneArt scene={memory.sketchScene} title={memory.title} />
           ) : (

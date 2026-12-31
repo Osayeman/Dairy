@@ -26,7 +26,7 @@ export const DiaryCoverOpening: React.FC<DiaryCoverOpeningProps> = ({ settings, 
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-8 sketch-paper-bg overflow-y-auto"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-8 sketch-paper-bg overflow-y-auto overflow-x-hidden"
       role="dialog"
       aria-modal="true"
       aria-label="Open memory diary"
@@ -57,8 +57,8 @@ export const DiaryCoverOpening: React.FC<DiaryCoverOpeningProps> = ({ settings, 
         <path d="M50 26 L56 50 L50 74 L44 50 Z" fill="#b2455a" fillOpacity="0.16" />
       </svg>
 
-      {/* Bigger Book Stage to comfortably fit longer titles & cover texts */}
-      <div className="diary-stage relative my-auto w-full max-w-[540px] sm:max-w-[600px] lg:max-w-[650px] min-h-[600px] sm:min-h-[690px] lg:min-h-[730px] aspect-[4/5]">
+      {/* Bigger Book Stage to comfortably fit longer titles & cover texts, kept centered with room for stacked page edges */}
+      <div className="diary-stage relative my-auto w-[calc(100%-14px)] max-w-[540px] sm:max-w-[600px] lg:max-w-[650px] min-h-[500px] sm:min-h-[650px] lg:min-h-[730px] aspect-[4/5]">
         {/* Inside First Page (revealed as cover turns open) */}
         <div
           className="absolute inset-0 bg-[#fffafb] pencil-frame flex flex-col items-center justify-center p-10 sm:p-16 text-center shadow-xl"
@@ -147,7 +147,7 @@ export const DiaryCoverOpening: React.FC<DiaryCoverOpeningProps> = ({ settings, 
             <div className="pointer-events-none absolute inset-y-0 left-0 w-7 bg-gradient-to-r from-[#8e364a]/24 via-[#b2455a]/10 to-transparent border-r border-dashed border-[#8e364a]/32" />
 
             {/* Spacious Editable Front Cover Content Area */}
-            <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center px-[16%] sm:px-[18%] py-[15%] text-center">
+            <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center px-[10%] sm:px-[16%] py-[12%] sm:py-[15%] text-center">
               <svg
                 viewBox="0 0 32 32"
                 className="w-7 h-7 text-[#b2455a] mb-3 shrink-0"

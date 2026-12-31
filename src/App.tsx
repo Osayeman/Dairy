@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowDown, Pause, Pencil } from 'lucide-react';
 import { ClosingRemark, DiarySettings, DiaryState, MemoryItem } from './types';
 import { DEFAULT_DIARY_STATE, STORAGE_KEY } from './data/defaultDiary';
@@ -15,6 +15,7 @@ import {
   fetchImageKitStatus,
   uploadFileToImageKit,
 } from './lib/imagekitUpload';
+import { getOptimizedImageUrl } from './lib/imagekitUrl';
 import { testConnection } from './lib/firebase';
 import {
   saveDiarySettingsToCloud,
@@ -71,6 +72,8 @@ export default function App() {
   const autoScrollFrameRef = useRef<number | null>(null);
   const autoScrollPosRef = useRef<number>(0);
   const autoScrollLastTimeRef = useRef<number>(0);
+  const autoScrollingRef = useRef<boolean>(false);
+  autoScrollingRef.current = autoScrolling;
   const resumeAutoScrollRef = useRef<boolean>(false);
   const diaryRef = useRef<DiaryState>(diary);
   diaryRef.current = diary;
@@ -405,12 +408,12 @@ export default function App() {
     }
   };
 
-  const handleOpenEdit = (memoryId: number) => {
+  const handleOpenEdit = useCallback((memoryId: number) => {
     resumeAutoScrollRef.current = false;
     setAdminMemoryId(memoryId);
     setAdminTab('memories');
     setAdminOpen(true);
-  };
+  }, []);
 
   const handleCloseLightbox = () => {
     if (lightboxState?.isOwnedBlob && lightboxState.resolvedUrl) {
@@ -425,15 +428,29 @@ export default function App() {
     }
   };
 
-  const handleInspect = (memory: MemoryItem, resolvedUrl: string) => {
-    if (autoScrolling) {
+  const handleInspect = useCallback((memory: MemoryItem, resolvedUrl: string) => {
+    if (autoScrollingRef.current) {
       resumeAutoScrollRef.current = true;
       setAutoScrolling(false);
     } else {
       resumeAutoScrollRef.current = false;
     }
     setLightboxState({ memory, resolvedUrl, isOwnedBlob: false });
-  };
+
+    // Preload adjacent image memories in the background so next/prev feels instant
+    const memories = diaryRef.current.memories;
+    const idx = memories.findIndex((m) => m.id === memory.id);
+    if (idx >= 0) {
+      [-1, 1].forEach((dir) => {
+        const neighbor = memories[(idx + dir + memories.length) % memories.length];
+        if (neighbor?.mediaType === 'image' && neighbor.mediaSrc) {
+          const img = new Image();
+          img.referrerPolicy = 'no-referrer';
+          img.src = getOptimizedImageUrl(neighbor.mediaSrc, 'lightbox');
+        }
+      });
+    }
+  }, []);
 
   const handleLightboxNavigate = async (direction: -1 | 1) => {
     if (!lightboxState) return;
@@ -562,7 +579,7 @@ export default function App() {
   };
 
   return (
-    <div className="relative min-h-screen sketch-paper-bg text-[#3a2429]">
+    <div className="relative min-h-screen w-full overflow-x-clip sketch-paper-bg text-[#3a2429]">
       {/* Faint rosy cotton paper grain */}
       <div className="paper-grain-overlay fixed inset-0 z-0" aria-hidden="true" />
 
@@ -590,63 +607,65 @@ export default function App() {
       )}
 
       {/* Clean 3-Zone Top Bar Contract */}
-      <header className="sticky top-0 z-40 h-16 px-4 sm:px-8 bg-[#fcf3f4]/92 backdrop-blur-md border-b border-[#b2455a]/18 flex items-center justify-between gap-8">
-        <button
-          type="button"
-          onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
-          className="font-sketch text-3xl font-bold tracking-tight text-[#8e364a] whitespace-nowrap shrink-0 cursor-pointer"
-        >
-          DoodleMemories
-        </button>
+      <header className="sticky top-0 z-40 h-16 w-full bg-[#fcf3f4]/92 backdrop-blur-md border-b border-[#b2455a]/18">
+        <div className="w-full max-w-7xl mx-auto h-full px-4 sm:px-8 flex items-center justify-between gap-3 sm:gap-6 lg:gap-8">
+          <button
+            type="button"
+            onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
+            className="font-sketch text-2xl sm:text-3xl font-bold tracking-tight text-[#8e364a] whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            DoodleMemories
+          </button>
 
-        <nav className="hidden md:flex items-center gap-7 text-sm text-[#6e4f56]">
-          <button
-            type="button"
-            onClick={() => scrollToSection('journey-start')}
-            className="hover:text-[#9e3b4b] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            Map Journey
-          </button>
-          <button
-            type="button"
-            onClick={() => scrollToSection('memory-1')}
-            className="hover:text-[#9e3b4b] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            Memories
-          </button>
-          <button
-            type="button"
-            onClick={() => scrollToSection('closing-remark')}
-            className="hover:text-[#9e3b4b] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            Closing Note
-          </button>
-          <button
-            type="button"
-            onClick={() => setCoverOpen(true)}
-            className="hover:text-[#9e3b4b] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            Open Cover
-          </button>
-        </nav>
+          <nav className="hidden md:flex items-center gap-7 text-sm text-[#6e4f56]">
+            <button
+              type="button"
+              onClick={() => scrollToSection('journey-start')}
+              className="hover:text-[#9e3b4b] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              Map Journey
+            </button>
+            <button
+              type="button"
+              onClick={() => scrollToSection('memory-1')}
+              className="hover:text-[#9e3b4b] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              Memories
+            </button>
+            <button
+              type="button"
+              onClick={() => scrollToSection('closing-remark')}
+              className="hover:text-[#9e3b4b] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              Closing Note
+            </button>
+            <button
+              type="button"
+              onClick={() => setCoverOpen(true)}
+              className="hover:text-[#9e3b4b] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              Open Cover
+            </button>
+          </nav>
 
-        <div className="flex items-center shrink-0">
-          <button
-            type="button"
-            onClick={() => handleOpenEdit(activeStop <= 12 ? activeStop : 1)}
-            className="pencil-button inline-flex items-center gap-2 bg-[#9e3b4b] hover:bg-[#872f3e] text-[#fffafb] border-[#6d2432] px-4 py-2 text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <Pencil className="w-3.5 h-3.5" />
-            <span>Edit Diary</span>
-          </button>
+          <div className="flex items-center shrink-0">
+            <button
+              type="button"
+              onClick={() => handleOpenEdit(activeStop <= 12 ? activeStop : 1)}
+              className="pencil-button inline-flex items-center gap-1.5 sm:gap-2 bg-[#9e3b4b] hover:bg-[#872f3e] text-[#fffafb] border-[#6d2432] px-3 sm:px-4 py-1.5 sm:py-2 text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Pencil className="w-3.5 h-3.5" />
+              <span>Edit Diary</span>
+            </button>
+          </div>
         </div>
       </header>
 
-      <main className="relative z-10">
+      <main className="relative z-10 w-full overflow-x-clip">
         {/* Hero / Inside Front Page Intro */}
         <section
           id="journey-start"
-          className="max-w-4xl mx-auto px-4 sm:px-6 pt-16 sm:pt-24 pb-16 text-center"
+          className="w-full max-w-4xl mx-auto px-5 sm:px-8 pt-16 sm:pt-24 pb-16 text-center break-words"
         >
           {/* Rosy hand-drawn compass rose emblem */}
           <svg
@@ -723,7 +742,7 @@ export default function App() {
         <section
           ref={journeyRef}
           aria-label="12 memory storyboard map journey"
-          className="relative max-w-6xl mx-auto px-4 sm:px-8 pt-12 pb-16"
+          className="relative w-full max-w-6xl mx-auto px-5 sm:px-8 pt-12 pb-16"
         >
           {/* Continuous Winding Hand-Drawn Rosy Map Trail SVG */}
           <svg
@@ -767,6 +786,7 @@ export default function App() {
                 memory={memory}
                 index={index}
                 canEdit={isAdminUnlocked}
+                pauseVideo={Boolean(lightboxState) || coverOpen}
                 onInspect={handleInspect}
                 onEdit={handleOpenEdit}
               />
