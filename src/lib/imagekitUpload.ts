@@ -49,7 +49,7 @@ async function verifyStaticAdminPassword(password: string): Promise<boolean> {
 
 export async function fetchImageKitStatus(): Promise<ImageKitStatus> {
   try {
-    const res = await fetch('/api/imagekit/status');
+    const res = await fetch('/api/imagekit/status', { cache: 'no-store' });
     const contentType = res.headers.get('content-type') || '';
     if (!res.ok || !contentType.includes('application/json')) {
       return { configured: false, maxFileSize: MAX_UPLOAD_BYTES };
@@ -113,9 +113,12 @@ export async function verifyAdminPasswordOnServer(password: string): Promise<str
   return STATIC_SESSION_TOKEN;
 }
 
+const IMAGE_EXT_RE = /\.(jpe?g|png|webp|gif|heic|heif|avif|bmp|svg)$/i;
+const VIDEO_EXT_RE = /\.(mp4|webm|mov|m4v|ogv|3gp|mkv)$/i;
+
 export function validateUploadFile(file: File): { ok: true; mediaType: 'image' | 'video' } | { ok: false; error: string } {
-  const isImage = file.type.startsWith('image/');
-  const isVideo = file.type.startsWith('video/');
+  const isImage = file.type.startsWith('image/') || (!file.type && IMAGE_EXT_RE.test(file.name));
+  const isVideo = file.type.startsWith('video/') || (!file.type && VIDEO_EXT_RE.test(file.name));
   if (!isImage && !isVideo) {
     return { ok: false, error: 'Please pick a photo or video file.' };
   }
@@ -185,6 +188,10 @@ export async function uploadFileToImageKit(
           message?: string;
         };
         if (xhr.status >= 200 && xhr.status < 300 && parsed.url && parsed.url.startsWith('https://')) {
+          if (parsed.url.length > 500) {
+            reject(new Error('ImageKit returned a URL longer than 500 characters.'));
+            return;
+          }
           resolve({
             url: parsed.url,
             fileId: parsed.fileId || '',

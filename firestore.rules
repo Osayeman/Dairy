@@ -38,6 +38,29 @@ service cloud.firestore {
       );
     }
 
+    function isValidPasscodeValue(proof) {
+      return proof is string &&
+        proof.size() >= 1 &&
+        proof.size() <= 128 &&
+        hashing.sha256(('doodle-memories-gate-v1:' + proof).toUtf8()).toHexString().lower() ==
+          '6645934c6857d292a37235575d4aa6439c79a0f88b69baebdc938f499f3f78ae';
+    }
+
+    function hasValidPasscodeProof() {
+      return existsAfter(/databases/$(database)/documents/diary_auth/gate) &&
+        getAfter(/databases/$(database)/documents/diary_auth/gate).data.updatedAt == request.time &&
+        isValidPasscodeValue(getAfter(/databases/$(database)/documents/diary_auth/gate).data.proof);
+    }
+
+    function canWriteDiary() {
+      return isAdmin() || hasValidPasscodeProof();
+    }
+
+    function isValidWriterId(updatedBy) {
+      return (isAdmin() && updatedBy == request.auth.uid) ||
+        (hasValidPasscodeProof() && updatedBy == 'passcode-admin');
+    }
+
     function isValidMediaSrc(url) {
       return url is string &&
         url.size() <= 500 && (
@@ -50,29 +73,40 @@ service cloud.firestore {
     // ------------------------------------------------------------------
     // Validation Blueprints (synchronized with firebase-blueprint.json)
     // ------------------------------------------------------------------
+    function isValidGate(data) {
+      return data.keys().hasAll(['proof', 'updatedAt']) &&
+        data.keys().hasOnly(['proof', 'updatedAt']) &&
+        isValidPasscodeValue(data.proof) &&
+        data.updatedAt == request.time;
+    }
+
     function isValidDiary(data) {
       return data.keys().hasAll([
-          'title', 'subtitle', 'coverOwner', 'coverYear', 'dedication',
+          'title', 'subtitle', 'coverOwner', 'coverYear',
+          'coverTagline', 'coverButtonLabel', 'coverHint', 'dedication',
           'closingHeading', 'closingMessage', 'closingSignature', 'closingDate',
           'isPublished', 'updatedBy', 'updatedAt'
         ]) &&
         data.keys().hasOnly([
-          'title', 'subtitle', 'coverOwner', 'coverYear', 'dedication',
+          'title', 'subtitle', 'coverOwner', 'coverYear',
+          'coverTagline', 'coverButtonLabel', 'coverHint', 'dedication',
           'closingHeading', 'closingMessage', 'closingSignature', 'closingDate',
           'isPublished', 'updatedBy', 'updatedAt'
         ]) &&
-        data.title is string && data.title.size() >= 1 && data.title.size() <= 100 &&
-        data.subtitle is string && data.subtitle.size() <= 300 &&
-        data.coverOwner is string && data.coverOwner.size() <= 60 &&
-        data.coverYear is string && data.coverYear.size() <= 20 &&
-        data.dedication is string && data.dedication.size() <= 240 &&
-        data.closingHeading is string && data.closingHeading.size() >= 1 && data.closingHeading.size() <= 100 &&
-        data.closingMessage is string && data.closingMessage.size() <= 1500 &&
-        data.closingSignature is string && data.closingSignature.size() <= 80 &&
-        data.closingDate is string && data.closingDate.size() <= 40 &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 140 &&
+        data.subtitle is string && data.subtitle.size() <= 420 &&
+        data.coverOwner is string && data.coverOwner.size() <= 80 &&
+        data.coverYear is string && data.coverYear.size() <= 30 &&
+        data.coverTagline is string && data.coverTagline.size() <= 280 &&
+        data.coverButtonLabel is string && data.coverButtonLabel.size() <= 48 &&
+        data.coverHint is string && data.coverHint.size() <= 80 &&
+        data.dedication is string && data.dedication.size() <= 360 &&
+        data.closingHeading is string && data.closingHeading.size() >= 1 && data.closingHeading.size() <= 120 &&
+        data.closingMessage is string && data.closingMessage.size() <= 1800 &&
+        data.closingSignature is string && data.closingSignature.size() <= 100 &&
+        data.closingDate is string && data.closingDate.size() <= 50 &&
         data.isPublished is bool &&
         data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128 &&
-        data.updatedBy == request.auth.uid &&
         data.updatedAt == request.time;
     }
 
@@ -88,10 +122,10 @@ service cloud.firestore {
           'isPublished', 'updatedBy', 'updatedAt'
         ]) &&
         data.slotNumber is number && data.slotNumber >= 1 && data.slotNumber <= 12 &&
-        data.title is string && data.title.size() >= 1 && data.title.size() <= 100 &&
-        data.date is string && data.date.size() <= 50 &&
-        data.location is string && data.location.size() <= 80 &&
-        data.caption is string && data.caption.size() <= 600 &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 140 &&
+        data.date is string && data.date.size() <= 60 &&
+        data.location is string && data.location.size() <= 90 &&
+        data.caption is string && data.caption.size() <= 700 &&
         data.doodleTheme in ['love', 'crazy', 'excited', 'fun', 'laugh', 'cute'] &&
         data.mediaType in ['image', 'video', 'sketch-svg', 'empty'] &&
         isValidMediaSrc(data.mediaSrc) &&
@@ -102,7 +136,6 @@ service cloud.firestore {
         data.tilt is number && data.tilt >= -5 && data.tilt <= 5 &&
         data.isPublished is bool &&
         data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128 &&
-        data.updatedBy == request.auth.uid &&
         data.updatedAt == request.time;
     }
 
@@ -118,27 +151,41 @@ service cloud.firestore {
     }
 
     // ------------------------------------------------------------------
+    // /diary_auth/{gateId} — Write-only atomic passcode proof (never readable)
+    // ------------------------------------------------------------------
+    match /diary_auth/{gateId} {
+      allow read, delete: if false;
+      allow create, update: if isValidId(gateId) &&
+        gateId == 'gate' &&
+        isValidGate(incoming());
+    }
+
+    // ------------------------------------------------------------------
     // /diaries/{diaryId} — Cover settings & closing remark (no PII)
     // ------------------------------------------------------------------
     match /diaries/{diaryId} {
       allow get: if isValidId(diaryId) && (resource == null || existing().isPublished == true || isAdmin());
       allow list: if existing().isPublished == true || isAdmin();
 
-      allow create: if isSignedIn() &&
-        isValidId(diaryId) &&
+      allow create: if isValidId(diaryId) &&
         diaryId == 'main' &&
         isValidDiary(incoming()) &&
-        isAdmin();
+        incoming().isPublished == true &&
+        isValidWriterId(incoming().updatedBy) &&
+        canWriteDiary();
 
-      allow update: if isSignedIn() &&
-        isValidId(diaryId) &&
+      allow update: if isValidId(diaryId) &&
+        diaryId == 'main' &&
         isValidDiary(incoming()) &&
+        incoming().isPublished == true &&
         incoming().diff(existing()).affectedKeys().hasOnly([
-          'title', 'subtitle', 'coverOwner', 'coverYear', 'dedication',
+          'title', 'subtitle', 'coverOwner', 'coverYear',
+          'coverTagline', 'coverButtonLabel', 'coverHint', 'dedication',
           'closingHeading', 'closingMessage', 'closingSignature', 'closingDate',
           'isPublished', 'updatedBy', 'updatedAt'
         ]) &&
-        isAdmin();
+        isValidWriterId(incoming().updatedBy) &&
+        canWriteDiary();
 
       allow delete: if isSignedIn() && isValidId(diaryId) && isAdmin();
 
@@ -149,25 +196,29 @@ service cloud.firestore {
         allow get: if isValidId(diaryId) && isValidId(memoryId) && (resource == null || existing().isPublished == true || isAdmin());
         allow list: if existing().isPublished == true || isAdmin();
 
-        allow create: if isSignedIn() &&
-          isValidId(diaryId) &&
+        allow create: if isValidId(diaryId) &&
+          diaryId == 'main' &&
           isValidId(memoryId) &&
           isValidMemory(incoming()) &&
-          exists(/databases/$(database)/documents/diaries/$(diaryId)) &&
-          isAdmin();
+          incoming().isPublished == true &&
+          existsAfter(/databases/$(database)/documents/diaries/$(diaryId)) &&
+          isValidWriterId(incoming().updatedBy) &&
+          canWriteDiary();
 
-        allow update: if isSignedIn() &&
-          isValidId(diaryId) &&
+        allow update: if isValidId(diaryId) &&
+          diaryId == 'main' &&
           isValidId(memoryId) &&
           isValidMemory(incoming()) &&
+          incoming().isPublished == true &&
           incoming().slotNumber == existing().slotNumber &&
           incoming().diff(existing()).affectedKeys().hasOnly([
             'title', 'date', 'location', 'caption',
             'doodleTheme', 'mediaType', 'mediaSrc', 'sketchScene', 'tilt',
             'isPublished', 'updatedBy', 'updatedAt'
           ]) &&
-          exists(/databases/$(database)/documents/diaries/$(diaryId)) &&
-          isAdmin();
+          existsAfter(/databases/$(database)/documents/diaries/$(diaryId)) &&
+          isValidWriterId(incoming().updatedBy) &&
+          canWriteDiary();
 
         allow delete: if isSignedIn() &&
           isValidId(diaryId) &&

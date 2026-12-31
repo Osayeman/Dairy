@@ -4,11 +4,12 @@ import {
   getDoc,
   getDocs,
   limit,
+  onSnapshot,
   query,
   serverTimestamp,
-  setDoc,
   where,
   writeBatch,
+  type DocumentData,
 } from 'firebase/firestore';
 import {
   ClosingRemark,
@@ -32,9 +33,72 @@ import { toFirestoreDiaryPayload, toFirestoreMemoryPayload } from './diaryValida
 const DIARY_DOC_ID = 'main';
 const DIARY_PATH = `diaries/${DIARY_DOC_ID}`;
 const MEMORIES_PATH = `diaries/${DIARY_DOC_ID}/memories`;
+const GATE_COLLECTION = 'diary_auth';
+const GATE_DOC_ID = 'gate';
+const PASSCODE_WRITER_ID = 'passcode-admin';
 
 function memoryDocId(slotNumber: number): string {
   return `memory-${String(slotNumber).padStart(2, '0')}`;
+}
+
+function parseDiaryDoc(d: DocumentData): { settings: DiarySettings; closingRemark: ClosingRemark } {
+  return {
+    settings: {
+      title: typeof d.title === 'string' ? d.title : DEFAULT_DIARY_STATE.settings.title,
+      subtitle: typeof d.subtitle === 'string' ? d.subtitle : DEFAULT_DIARY_STATE.settings.subtitle,
+      coverOwner: typeof d.coverOwner === 'string' ? d.coverOwner : DEFAULT_DIARY_STATE.settings.coverOwner,
+      coverYear: typeof d.coverYear === 'string' ? d.coverYear : DEFAULT_DIARY_STATE.settings.coverYear,
+      coverTagline:
+        typeof d.coverTagline === 'string' ? d.coverTagline : DEFAULT_DIARY_STATE.settings.coverTagline,
+      coverButtonLabel:
+        typeof d.coverButtonLabel === 'string'
+          ? d.coverButtonLabel
+          : DEFAULT_DIARY_STATE.settings.coverButtonLabel,
+      coverHint: typeof d.coverHint === 'string' ? d.coverHint : DEFAULT_DIARY_STATE.settings.coverHint,
+      dedication: typeof d.dedication === 'string' ? d.dedication : DEFAULT_DIARY_STATE.settings.dedication,
+      adminPasscodeHash: '',
+    },
+    closingRemark: {
+      heading:
+        typeof d.closingHeading === 'string'
+          ? d.closingHeading
+          : DEFAULT_DIARY_STATE.closingRemark.heading,
+      message:
+        typeof d.closingMessage === 'string'
+          ? d.closingMessage
+          : DEFAULT_DIARY_STATE.closingRemark.message,
+      signature:
+        typeof d.closingSignature === 'string'
+          ? d.closingSignature
+          : DEFAULT_DIARY_STATE.closingRemark.signature,
+      date:
+        typeof d.closingDate === 'string'
+          ? d.closingDate
+          : DEFAULT_DIARY_STATE.closingRemark.date,
+    },
+  };
+}
+
+function parseMemoryDocs(docs: DocumentData[]): MemoryItem[] {
+  const bySlot = new Map<number, MemoryItem>();
+  for (const m of docs) {
+    const slot = Number(m.slotNumber);
+    if (slot >= 1 && slot <= 12) {
+      bySlot.set(slot, {
+        id: slot,
+        title: typeof m.title === 'string' ? m.title : `Memory ${slot}`,
+        date: typeof m.date === 'string' ? m.date : '',
+        location: typeof m.location === 'string' ? m.location : '',
+        caption: typeof m.caption === 'string' ? m.caption : '',
+        doodleTheme: (m.doodleTheme as DoodleTheme) || 'cute',
+        mediaType: (m.mediaType as MediaType) || 'empty',
+        mediaSrc: typeof m.mediaSrc === 'string' ? m.mediaSrc : '',
+        sketchScene: m.sketchScene ? (m.sketchScene as SketchSceneId) : undefined,
+        tilt: typeof m.tilt === 'number' ? m.tilt : 0,
+      });
+    }
+  }
+  return DEFAULT_DIARY_STATE.memories.map((fallback) => bySlot.get(fallback.id) ?? fallback);
 }
 
 export async function checkIsAdminUser(): Promise<boolean> {
@@ -50,8 +114,7 @@ export async function checkIsAdminUser(): Promise<boolean> {
 }
 
 /**
- * Fetches published diary metadata and up to 12 memory stops from Firestore.
- * Returns null if the diary has not been seeded to Firestore yet.
+ * Fetches published diary metadata and up to 12 memory stops once from Firestore.
  */
 export async function fetchDiaryFromFirestore(): Promise<DiaryState | null> {
   try {
@@ -61,69 +124,20 @@ export async function fetchDiaryFromFirestore(): Promise<DiaryState | null> {
       return null;
     }
 
-    const d = diarySnap.data();
     const memoriesQuery = query(
       collection(db, MEMORIES_PATH),
       where('isPublished', '==', true),
       limit(12)
     );
     const memoriesSnap = await getDocs(memoriesQuery);
+    const rawMemories: DocumentData[] = [];
+    memoriesSnap.forEach((docSnap) => rawMemories.push(docSnap.data()));
 
-    const bySlot = new Map<number, MemoryItem>();
-    memoriesSnap.forEach((docSnap) => {
-      const m = docSnap.data();
-      const slot = Number(m.slotNumber);
-      if (slot >= 1 && slot <= 12) {
-        bySlot.set(slot, {
-          id: slot,
-          title: typeof m.title === 'string' ? m.title : `Memory ${slot}`,
-          date: typeof m.date === 'string' ? m.date : '',
-          location: typeof m.location === 'string' ? m.location : '',
-          caption: typeof m.caption === 'string' ? m.caption : '',
-          doodleTheme: (m.doodleTheme as DoodleTheme) || 'cute',
-          mediaType: (m.mediaType as MediaType) || 'empty',
-          mediaSrc: typeof m.mediaSrc === 'string' ? m.mediaSrc : '',
-          sketchScene: m.sketchScene ? (m.sketchScene as SketchSceneId) : undefined,
-          tilt: typeof m.tilt === 'number' ? m.tilt : 0,
-        });
-      }
-    });
-
-    const memories: MemoryItem[] = DEFAULT_DIARY_STATE.memories.map((fallback) => {
-      return bySlot.get(fallback.id) ?? fallback;
-    });
-
+    const { settings, closingRemark } = parseDiaryDoc(diarySnap.data());
     return {
-      settings: {
-        title: typeof d.title === 'string' ? d.title : DEFAULT_DIARY_STATE.settings.title,
-        subtitle: typeof d.subtitle === 'string' ? d.subtitle : DEFAULT_DIARY_STATE.settings.subtitle,
-        coverOwner: typeof d.coverOwner === 'string' ? d.coverOwner : DEFAULT_DIARY_STATE.settings.coverOwner,
-        coverYear: typeof d.coverYear === 'string' ? d.coverYear : DEFAULT_DIARY_STATE.settings.coverYear,
-        coverTagline: DEFAULT_DIARY_STATE.settings.coverTagline,
-        coverButtonLabel: DEFAULT_DIARY_STATE.settings.coverButtonLabel,
-        coverHint: DEFAULT_DIARY_STATE.settings.coverHint,
-        dedication: typeof d.dedication === 'string' ? d.dedication : DEFAULT_DIARY_STATE.settings.dedication,
-        adminPasscodeHash: '',
-      },
-      memories,
-      closingRemark: {
-        heading:
-          typeof d.closingHeading === 'string'
-            ? d.closingHeading
-            : DEFAULT_DIARY_STATE.closingRemark.heading,
-        message:
-          typeof d.closingMessage === 'string'
-            ? d.closingMessage
-            : DEFAULT_DIARY_STATE.closingRemark.message,
-        signature:
-          typeof d.closingSignature === 'string'
-            ? d.closingSignature
-            : DEFAULT_DIARY_STATE.closingRemark.signature,
-        date:
-          typeof d.closingDate === 'string'
-            ? d.closingDate
-            : DEFAULT_DIARY_STATE.closingRemark.date,
-      },
+      settings,
+      memories: parseMemoryDocs(rawMemories),
+      closingRemark,
     };
   } catch (error) {
     handleFirestoreError(error, OperationType.GET, DIARY_PATH);
@@ -131,60 +145,151 @@ export async function fetchDiaryFromFirestore(): Promise<DiaryState | null> {
 }
 
 /**
- * Saves the main diary document (cover settings + closing remark) and optionally
- * seeds all 12 memory stops in a single batch when first initializing cloud storage.
+ * Subscribes all visitors to real-time updates of the published diary and its 12 memories.
+ * Uses 2 compact listeners (1 doc + 1 bounded query of max 12 docs) with clean teardown.
  */
-export async function saveDiaryToFirestore(
-  settings: DiarySettings,
-  closing: ClosingRemark
-): Promise<void> {
+export function subscribeToDiaryFromFirestore(
+  onUpdate: (payload: { exists: boolean; diary: DiaryState | null }) => void,
+  onError?: (err: unknown) => void
+): () => void {
+  let latestDiaryData: DocumentData | null = null;
+  let diaryExists = false;
+  let diaryLoaded = false;
+  let memoriesLoaded = false;
+  let latestMemories: DocumentData[] = [];
+
+  const emit = () => {
+    if (!diaryLoaded) return;
+    if (!diaryExists || !latestDiaryData) {
+      onUpdate({ exists: false, diary: null });
+      return;
+    }
+    if (!memoriesLoaded) return;
+    const { settings, closingRemark } = parseDiaryDoc(latestDiaryData);
+    onUpdate({
+      exists: true,
+      diary: {
+        settings,
+        memories: parseMemoryDocs(latestMemories),
+        closingRemark,
+      },
+    });
+  };
+
+  const unsubDiary = onSnapshot(
+    doc(db, 'diaries', DIARY_DOC_ID),
+    (snap) => {
+      diaryLoaded = true;
+      diaryExists = snap.exists();
+      latestDiaryData = snap.exists() ? snap.data() : null;
+      emit();
+    },
+    (error) => {
+      console.error('Firestore diary subscription error:', error);
+      onError?.(error);
+    }
+  );
+
+  const memoriesQuery = query(
+    collection(db, MEMORIES_PATH),
+    where('isPublished', '==', true),
+    limit(12)
+  );
+  const unsubMemories = onSnapshot(
+    memoriesQuery,
+    (snap) => {
+      memoriesLoaded = true;
+      const items: DocumentData[] = [];
+      snap.forEach((docSnap) => items.push(docSnap.data()));
+      latestMemories = items;
+      emit();
+    },
+    (error) => {
+      console.error('Firestore memories subscription error:', error);
+      onError?.(error);
+    }
+  );
+
+  return () => {
+    unsubDiary();
+    unsubMemories();
+  };
+}
+
+/**
+ * Resolves the writer ID and attaches the atomic write-only passcode gate when saving
+ * without Google sign-in (works identically on EdgeOne Pages and AI Studio).
+ */
+function attachWriterGate(
+  batch: ReturnType<typeof writeBatch>,
+  passcode: string
+): string {
   const user = auth.currentUser;
-  if (!user) return;
+  if (user && user.emailVerified && user.email === BOOTSTRAPPED_ADMIN_EMAIL) {
+    return user.uid;
+  }
+  const cleanPasscode = passcode.trim();
+  if (!cleanPasscode) {
+    throw new Error('Unlock Admin Studio with your password to sync changes.');
+  }
+  batch.set(doc(db, GATE_COLLECTION, GATE_DOC_ID), {
+    proof: cleanPasscode,
+    updatedAt: serverTimestamp(),
+  });
+  return PASSCODE_WRITER_ID;
+}
+
+export async function saveDiarySettingsToCloud(
+  settings: DiarySettings,
+  closing: ClosingRemark,
+  passcode: string
+): Promise<void> {
   try {
-    const payload = {
-      ...toFirestoreDiaryPayload(settings, closing, user.uid),
+    const batch = writeBatch(db);
+    const writerId = attachWriterGate(batch, passcode);
+    batch.set(doc(db, 'diaries', DIARY_DOC_ID), {
+      ...toFirestoreDiaryPayload(settings, closing, writerId),
       updatedAt: serverTimestamp(),
-    };
-    await setDoc(doc(db, 'diaries', DIARY_DOC_ID), payload, { merge: false });
+    });
+    await batch.commit();
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, DIARY_PATH);
   }
 }
 
-export async function saveMemoryToFirestore(memory: MemoryItem): Promise<void> {
-  const user = auth.currentUser;
-  if (!user) return;
+export async function saveMemoryToCloud(memory: MemoryItem, passcode: string): Promise<void> {
   const id = memoryDocId(memory.id);
   const path = `${MEMORIES_PATH}/${id}`;
   try {
-    const payload = {
-      ...toFirestoreMemoryPayload(memory, user.uid),
+    const batch = writeBatch(db);
+    const writerId = attachWriterGate(batch, passcode);
+    batch.set(doc(db, MEMORIES_PATH, id), {
+      ...toFirestoreMemoryPayload(memory, writerId),
       updatedAt: serverTimestamp(),
-    };
-    await setDoc(doc(db, MEMORIES_PATH, id), payload, { merge: false });
+    });
+    await batch.commit();
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
 }
 
 /**
- * Explicitly saves the entire diary + all 12 memories atomically (e.g., initial cloud publish or reset).
+ * Atomically saves the entire diary + all 12 memories in one batch (used on first publish,
+ * manual "Sync All to Visitors", JSON import, and Reset Defaults).
  */
-export async function syncFullDiaryToFirestore(state: DiaryState): Promise<void> {
-  const user = auth.currentUser;
-  if (!user) return;
+export async function syncFullDiaryToCloud(state: DiaryState, passcode: string): Promise<void> {
   try {
     const batch = writeBatch(db);
-    const diaryRef = doc(db, 'diaries', DIARY_DOC_ID);
-    batch.set(diaryRef, {
-      ...toFirestoreDiaryPayload(state.settings, state.closingRemark, user.uid),
+    const writerId = attachWriterGate(batch, passcode);
+
+    batch.set(doc(db, 'diaries', DIARY_DOC_ID), {
+      ...toFirestoreDiaryPayload(state.settings, state.closingRemark, writerId),
       updatedAt: serverTimestamp(),
     });
 
     for (const memory of state.memories) {
-      const memRef = doc(db, MEMORIES_PATH, memoryDocId(memory.id));
-      batch.set(memRef, {
-        ...toFirestoreMemoryPayload(memory, user.uid),
+      batch.set(doc(db, MEMORIES_PATH, memoryDocId(memory.id)), {
+        ...toFirestoreMemoryPayload(memory, writerId),
         updatedAt: serverTimestamp(),
       });
     }

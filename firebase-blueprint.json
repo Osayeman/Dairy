@@ -8,48 +8,63 @@
         "title": {
           "type": "string",
           "minLength": 1,
-          "maxLength": 100,
+          "maxLength": 140,
           "description": "Main diary title displayed on cover and hero page."
         },
         "subtitle": {
           "type": "string",
-          "maxLength": 300,
+          "maxLength": 420,
           "description": "Short subtitle under the diary title."
         },
         "coverOwner": {
           "type": "string",
-          "maxLength": 60,
+          "maxLength": 80,
           "description": "Edition or owner label on the cover."
         },
         "coverYear": {
           "type": "string",
-          "maxLength": 20,
+          "maxLength": 30,
           "description": "Year label displayed on the cover."
+        },
+        "coverTagline": {
+          "type": "string",
+          "maxLength": 280,
+          "description": "Front cover tagline message."
+        },
+        "coverButtonLabel": {
+          "type": "string",
+          "maxLength": 48,
+          "description": "Text label on the front cover open button."
+        },
+        "coverHint": {
+          "type": "string",
+          "maxLength": 80,
+          "description": "Subtle bottom hint text on the front cover."
         },
         "dedication": {
           "type": "string",
-          "maxLength": 240,
+          "maxLength": 360,
           "description": "Short dedication shown inside the opening cover."
         },
         "closingHeading": {
           "type": "string",
           "minLength": 1,
-          "maxLength": 100,
+          "maxLength": 120,
           "description": "Heading of the closing remark letter."
         },
         "closingMessage": {
           "type": "string",
-          "maxLength": 1500,
+          "maxLength": 1800,
           "description": "Heartfelt closing message at the end of the map journey."
         },
         "closingSignature": {
           "type": "string",
-          "maxLength": 80,
+          "maxLength": 100,
           "description": "Signature line under the closing message."
         },
         "closingDate": {
           "type": "string",
-          "maxLength": 40,
+          "maxLength": 50,
           "description": "Date label under the closing signature."
         },
         "isPublished": {
@@ -60,7 +75,7 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 128,
-          "description": "UID of the admin who last updated the diary."
+          "description": "UID of the Google admin or 'passcode-admin' who last updated the diary."
         },
         "updatedAt": {
           "type": "string",
@@ -73,6 +88,9 @@
         "subtitle",
         "coverOwner",
         "coverYear",
+        "coverTagline",
+        "coverButtonLabel",
+        "coverHint",
         "dedication",
         "closingHeading",
         "closingMessage",
@@ -95,22 +113,22 @@
         "title": {
           "type": "string",
           "minLength": 1,
-          "maxLength": 100,
+          "maxLength": 140,
           "description": "Short title for the memory."
         },
         "date": {
           "type": "string",
-          "maxLength": 50,
+          "maxLength": 60,
           "description": "Display date text beside the memory."
         },
         "location": {
           "type": "string",
-          "maxLength": 80,
+          "maxLength": 90,
           "description": "Short location or sub-note beside the memory."
         },
         "caption": {
           "type": "string",
-          "maxLength": 600,
+          "maxLength": 700,
           "description": "Story caption shown beside the memory frame."
         },
         "doodleTheme": {
@@ -155,7 +173,7 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 128,
-          "description": "UID of the admin who last updated this memory."
+          "description": "UID of the Google admin or 'passcode-admin' who last updated this memory."
         },
         "updatedAt": {
           "type": "string",
@@ -178,6 +196,25 @@
         "updatedBy",
         "updatedAt"
       ]
+    },
+    "DiaryWriteGate": {
+      "title": "DiaryWriteGate",
+      "description": "Write-only atomic passcode proof document checked by Firestore rules via getAfter (never readable).",
+      "type": "object",
+      "properties": {
+        "proof": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Passcode candidate verified against a salted SHA-256 hash in security rules."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp matching the paired batch write."
+        }
+      },
+      "required": ["proof", "updatedAt"]
     },
     "AdminRecord": {
       "title": "AdminRecord",
@@ -208,6 +245,10 @@
     }
   },
   "firestore": {
+    "/diary_auth/{gateId}": {
+      "schema": { "$ref": "#/entities/DiaryWriteGate" },
+      "description": "Write-only passcode proof document used atomically in write batches (doc ID: gate)."
+    },
     "/diaries/{diaryId}": {
       "schema": { "$ref": "#/entities/Diary" },
       "description": "Stores main diary cover settings and closing remark (doc ID: main)."

@@ -10,6 +10,13 @@ import { AdminStudioDrawer } from './components/AdminStudioDrawer';
 import { JourneyMapNav } from './components/JourneyMapNav';
 import { ClosingRemarkSection } from './components/ClosingRemarkSection';
 import { clearAllMediaBlobs, getMediaBlob } from './lib/mediaDb';
+import { testConnection } from './lib/firebase';
+import {
+  saveDiarySettingsToCloud,
+  saveMemoryToCloud,
+  subscribeToDiaryFromFirestore,
+  syncFullDiaryToCloud,
+} from './lib/diaryService';
 
 function loadInitialState(): DiaryState {
   try {
@@ -36,7 +43,12 @@ export default function App() {
   const [adminMemoryId, setAdminMemoryId] = useState(1);
   const [adminTab, setAdminTab] = useState<'memories' | 'closing' | 'settings'>('memories');
   const [adminToken, setAdminToken] = useState('');
+  const [adminPasscode, setAdminPasscode] = useState('');
   const isAdminUnlocked = Boolean(adminToken);
+
+  const [hasCloudDiary, setHasCloudDiary] = useState<boolean | null>(null);
+  const [syncStatus, setSyncStatus] = useState<'idle' | 'saving' | 'synced' | 'error'>('idle');
+  const [syncError, setSyncError] = useState('');
 
   const [lightboxState, setLightboxState] = useState<{
     memory: MemoryItem;
@@ -47,8 +59,70 @@ export default function App() {
   const [activeStop, setActiveStop] = useState(1);
   const [mapProgress, setMapProgress] = useState(0);
   const journeyRef = useRef<HTMLDivElement | null>(null);
+  const diaryRef = useRef<DiaryState>(diary);
+  diaryRef.current = diary;
 
-  // Save all edits immediately in localStorage
+  const hasCloudDiaryRef = useRef<boolean | null>(null);
+  hasCloudDiaryRef.current = hasCloudDiary;
+
+  const pendingMetaTimerRef = useRef<number | null>(null);
+  const pendingMemoryTimersRef = useRef<Map<number, number>>(new Map());
+  const inFlightWritesRef = useRef(0);
+
+  const hasPendingLocalEdits = () =>
+    pendingMetaTimerRef.current !== null ||
+    pendingMemoryTimersRef.current.size > 0 ||
+    inFlightWritesRef.current > 0;
+
+  // Startup Firestore connection check + live real-time sync for ALL visitors
+  useEffect(() => {
+    testConnection().catch(() => {});
+    const unsubscribe = subscribeToDiaryFromFirestore(
+      ({ exists, diary: cloudDiary }) => {
+        setHasCloudDiary(exists);
+        if (!exists || !cloudDiary) return;
+        // Avoid overwriting while the admin is actively typing or a save is in flight
+        if (hasPendingLocalEdits()) return;
+        setDiary((prev) => {
+          const mergedMemories = cloudDiary.memories.map((cloudMem) => {
+            const localMem = prev.memories.find((m) => m.id === cloudMem.id);
+            // Preserve local device-only IndexedDB uploads when cloud holds no HTTPS media URL
+            if (
+              localMem?.indexedDbKey &&
+              !cloudMem.mediaSrc &&
+              (cloudMem.mediaType === 'empty' || cloudMem.mediaType === 'sketch-svg')
+            ) {
+              return {
+                ...cloudMem,
+                mediaType: localMem.mediaType,
+                indexedDbKey: localMem.indexedDbKey,
+                mediaName: localMem.mediaName,
+              };
+            }
+            return cloudMem;
+          });
+          return {
+            settings: cloudDiary.settings,
+            memories: mergedMemories,
+            closingRemark: cloudDiary.closingRemark,
+          };
+        });
+      },
+      (err) => {
+        console.error('Could not sync diary updates:', err);
+      }
+    );
+    return () => {
+      unsubscribe();
+      if (pendingMetaTimerRef.current !== null) {
+        window.clearTimeout(pendingMetaTimerRef.current);
+      }
+      pendingMemoryTimersRef.current.forEach((timerId) => window.clearTimeout(timerId));
+      pendingMemoryTimersRef.current.clear();
+    };
+  }, []);
+
+  // Keep a fast local cache in localStorage for instant initial render and offline resilience
   useEffect(() => {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(diary));
@@ -118,24 +192,130 @@ export default function App() {
     return d;
   }, []);
 
-  const handleUpdateMemory = (updated: MemoryItem) => {
-    setDiary((prev) => ({
-      ...prev,
-      memories: prev.memories.map((m) => (m.id === updated.id ? updated : m)),
-    }));
+  const runCloudWrite = async (task: () => Promise<void>) => {
+    inFlightWritesRef.current += 1;
+    setSyncStatus('saving');
+    setSyncError('');
+    try {
+      await task();
+      setHasCloudDiary(true);
+      setSyncStatus('synced');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Could not sync changes to the cloud.';
+      let friendly = msg;
+      try {
+        const parsed = JSON.parse(msg) as { error?: string };
+        if (parsed?.error) friendly = parsed.error;
+      } catch {
+        // Keep plain message
+      }
+      setSyncStatus('error');
+      setSyncError(friendly);
+    } finally {
+      inFlightWritesRef.current = Math.max(0, inFlightWritesRef.current - 1);
+    }
+  };
+
+  const handleSyncAllToCloud = () => {
+    if (!adminPasscode) return;
+    runCloudWrite(() => syncFullDiaryToCloud(diaryRef.current, adminPasscode));
+  };
+
+  const scheduleMetaSave = (nextSettings: DiarySettings, nextClosing: ClosingRemark) => {
+    if (!adminPasscode) return;
+    if (pendingMetaTimerRef.current !== null) {
+      window.clearTimeout(pendingMetaTimerRef.current);
+    }
+    pendingMetaTimerRef.current = window.setTimeout(() => {
+      pendingMetaTimerRef.current = null;
+      if (hasCloudDiaryRef.current === false) {
+        const snapshot: DiaryState = {
+          ...diaryRef.current,
+          settings: nextSettings,
+          closingRemark: nextClosing,
+        };
+        runCloudWrite(() => syncFullDiaryToCloud(snapshot, adminPasscode));
+      } else {
+        runCloudWrite(() => saveDiarySettingsToCloud(nextSettings, nextClosing, adminPasscode));
+      }
+    }, 1200);
+  };
+
+  const handleUpdateMemory = (updated: MemoryItem, immediate = false) => {
+    setDiary((prev) => {
+      const nextMemories = prev.memories.map((m) => (m.id === updated.id ? updated : m));
+      const nextState = { ...prev, memories: nextMemories };
+      diaryRef.current = nextState;
+      return nextState;
+    });
+
+    if (!adminPasscode) return;
+
+    const existingTimer = pendingMemoryTimersRef.current.get(updated.id);
+    if (existingTimer !== undefined) {
+      window.clearTimeout(existingTimer);
+      pendingMemoryTimersRef.current.delete(updated.id);
+    }
+
+    const commit = () => {
+      pendingMemoryTimersRef.current.delete(updated.id);
+      if (hasCloudDiaryRef.current === false) {
+        runCloudWrite(() => syncFullDiaryToCloud(diaryRef.current, adminPasscode));
+      } else {
+        runCloudWrite(() => saveMemoryToCloud(updated, adminPasscode));
+      }
+    };
+
+    if (immediate) {
+      commit();
+    } else {
+      const timerId = window.setTimeout(commit, 1200);
+      pendingMemoryTimersRef.current.set(updated.id, timerId);
+    }
   };
 
   const handleUpdateClosing = (closingRemark: ClosingRemark) => {
-    setDiary((prev) => ({ ...prev, closingRemark }));
+    const next = { ...diaryRef.current, closingRemark };
+    diaryRef.current = next;
+    setDiary(next);
+    scheduleMetaSave(next.settings, next.closingRemark);
   };
 
   const handleUpdateSettings = (settings: DiarySettings) => {
-    setDiary((prev) => ({ ...prev, settings }));
+    const next = { ...diaryRef.current, settings };
+    diaryRef.current = next;
+    setDiary(next);
+    scheduleMetaSave(next.settings, next.closingRemark);
   };
 
   const handleResetDiary = () => {
     clearAllMediaBlobs().catch(() => {});
     setDiary(DEFAULT_DIARY_STATE);
+    diaryRef.current = DEFAULT_DIARY_STATE;
+    if (adminPasscode) {
+      runCloudWrite(() => syncFullDiaryToCloud(DEFAULT_DIARY_STATE, adminPasscode));
+    }
+  };
+
+  const handleImportState = (imported: DiaryState) => {
+    setDiary(imported);
+    diaryRef.current = imported;
+    if (adminPasscode) {
+      runCloudWrite(() => syncFullDiaryToCloud(imported, adminPasscode));
+    }
+  };
+
+  const handleAdminTokenChange = (token: string, passcode?: string) => {
+    setAdminToken(token);
+    if (!token) {
+      setAdminPasscode('');
+      setSyncStatus('idle');
+      setSyncError('');
+      return;
+    }
+    if (typeof passcode === 'string') {
+      setAdminPasscode(passcode);
+    }
   };
 
   const handleOpenEdit = (memoryId: number) => {
@@ -406,7 +586,7 @@ export default function App() {
       {/* Quiet Editorial Footer */}
       <footer className="relative z-10 border-t border-[#b2455a]/15 px-6 py-8 text-center">
         <p className="text-xs text-[#937078] font-mono">
-          DoodleMemories · 12 stops · Saved locally in this browser
+          DoodleMemories · 12 stops · Synced live for all visitors
         </p>
       </footer>
 
@@ -427,13 +607,17 @@ export default function App() {
         initialTab={adminTab}
         state={diary}
         adminToken={adminToken}
-        onAdminTokenChange={setAdminToken}
+        syncStatus={syncStatus}
+        syncError={syncError}
+        hasCloudDiary={hasCloudDiary}
+        onAdminTokenChange={handleAdminTokenChange}
+        onSyncAllToCloud={handleSyncAllToCloud}
         onClose={() => setAdminOpen(false)}
         onUpdateMemory={handleUpdateMemory}
         onUpdateClosing={handleUpdateClosing}
         onUpdateSettings={handleUpdateSettings}
         onResetDiary={handleResetDiary}
-        onImportState={(imported) => setDiary(imported)}
+        onImportState={handleImportState}
       />
     </div>
   );

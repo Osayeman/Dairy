@@ -40,9 +40,13 @@ interface AdminStudioDrawerProps {
   initialTab?: 'memories' | 'closing' | 'settings';
   state: DiaryState;
   adminToken: string;
-  onAdminTokenChange: (token: string) => void;
+  syncStatus: 'idle' | 'saving' | 'synced' | 'error';
+  syncError: string;
+  hasCloudDiary: boolean | null;
+  onAdminTokenChange: (token: string, passcode?: string) => void;
+  onSyncAllToCloud: () => void;
   onClose: () => void;
-  onUpdateMemory: (memory: MemoryItem) => void;
+  onUpdateMemory: (memory: MemoryItem, immediate?: boolean) => void;
   onUpdateClosing: (closing: ClosingRemark) => void;
   onUpdateSettings: (settings: DiarySettings) => void;
   onResetDiary: () => void;
@@ -55,7 +59,11 @@ export const AdminStudioDrawer: React.FC<AdminStudioDrawerProps> = ({
   initialTab = 'memories',
   state,
   adminToken,
+  syncStatus,
+  syncError,
+  hasCloudDiary,
   onAdminTokenChange,
+  onSyncAllToCloud,
   onClose,
   onUpdateMemory,
   onUpdateClosing,
@@ -160,8 +168,9 @@ export const AdminStudioDrawer: React.FC<AdminStudioDrawerProps> = ({
     setVerifying(true);
     setPasswordError('');
     try {
-      const token = await verifyAdminPasswordOnServer(passwordInput.trim());
-      onAdminTokenChange(token);
+      const cleaned = passwordInput.trim();
+      const token = await verifyAdminPasswordOnServer(cleaned);
+      onAdminTokenChange(token, cleaned);
       setPasswordInput('');
       const st = await fetchImageKitStatus();
       setImageKitReady(st.configured);
@@ -188,7 +197,18 @@ export const AdminStudioDrawer: React.FC<AdminStudioDrawerProps> = ({
     setUploadProgress(0);
 
     try {
-      if (imageKitReady && adminToken && adminToken !== STATIC_SESSION_TOKEN) {
+      let ikReady = imageKitReady;
+      if (ikReady === null) {
+        const st = await fetchImageKitStatus();
+        ikReady = st.configured;
+        setImageKitReady(st.configured);
+      }
+
+      if (ikReady) {
+        if (!adminToken || adminToken === STATIC_SESSION_TOKEN) {
+          setErrorNote('Please unlock Admin Studio again to authorize your ImageKit upload.');
+          return;
+        }
         const uploaded = await uploadFileToImageKit(
           file,
           adminToken,
@@ -198,35 +218,43 @@ export const AdminStudioDrawer: React.FC<AdminStudioDrawerProps> = ({
         if (activeMemory.indexedDbKey) {
           await deleteMediaBlob(activeMemory.indexedDbKey).catch(() => {});
         }
-        onUpdateMemory({
-          ...activeMemory,
-          mediaType: uploaded.mediaType,
-          mediaSrc: uploaded.url,
-          indexedDbKey: undefined,
-          mediaName: uploaded.name,
-        });
+        setUrlInput(uploaded.url);
+        setUrlType(uploaded.mediaType);
+        onUpdateMemory(
+          {
+            ...activeMemory,
+            mediaType: uploaded.mediaType,
+            mediaSrc: uploaded.url,
+            indexedDbKey: undefined,
+            mediaName: uploaded.name,
+          },
+          true
+        );
         setPreviewKey((k) => k + 1);
         flashNote(
-          `${uploaded.mediaType === 'video' ? 'Video' : 'Photo'} uploaded to ImageKit`
+          `${uploaded.mediaType === 'video' ? 'Video' : 'Photo'} uploaded to ImageKit & synced`
         );
       } else {
-        // Fallback: persist up to 20 MB locally in IndexedDB until ImageKit Secrets are added
+        // Fallback: persist up to 20 MB locally in IndexedDB until ImageKit env vars are set
         const dbKey = `memory-${activeMemory.id}-${Date.now()}`;
         if (activeMemory.indexedDbKey) {
           await deleteMediaBlob(activeMemory.indexedDbKey).catch(() => {});
         }
         await saveMediaBlob(dbKey, file);
         setUploadProgress(100);
-        onUpdateMemory({
-          ...activeMemory,
-          mediaType: check.mediaType,
-          mediaSrc: '',
-          indexedDbKey: dbKey,
-          mediaName: file.name,
-        });
+        onUpdateMemory(
+          {
+            ...activeMemory,
+            mediaType: check.mediaType,
+            mediaSrc: '',
+            indexedDbKey: dbKey,
+            mediaName: file.name,
+          },
+          false
+        );
         setPreviewKey((k) => k + 1);
         flashNote(
-          `${check.mediaType === 'video' ? 'Video' : 'Photo'} saved locally (add ImageKit keys for cloud)`
+          'Saved on this device only — configure ImageKit keys on this host to sync media'
         );
       }
     } catch (err) {
@@ -254,9 +282,9 @@ export const AdminStudioDrawer: React.FC<AdminStudioDrawerProps> = ({
       mediaSrc: trimmed,
       indexedDbKey: undefined,
       mediaName: undefined,
-    });
+    }, true);
     setPreviewKey((k) => k + 1);
-    flashNote(`Link saved to Stop ${String(activeMemory.id).padStart(2, '0')}`);
+    flashNote(`Link saved & synced to Stop ${String(activeMemory.id).padStart(2, '0')}`);
   };
 
   const handlePickBuiltin = (url: string, label: string) => {
@@ -270,9 +298,9 @@ export const AdminStudioDrawer: React.FC<AdminStudioDrawerProps> = ({
       mediaSrc: url,
       indexedDbKey: undefined,
       mediaName: label,
-    });
+    }, true);
     setPreviewKey((k) => k + 1);
-    flashNote(`Sketch "${label}" applied`);
+    flashNote(`Sketch "${label}" synced`);
   };
 
   const handleClearMedia = () => {
@@ -286,7 +314,7 @@ export const AdminStudioDrawer: React.FC<AdminStudioDrawerProps> = ({
       mediaSrc: '',
       indexedDbKey: undefined,
       mediaName: undefined,
-    });
+    }, true);
     flashNote(`Stop ${String(activeMemory.id).padStart(2, '0')} cleared`);
   };
 
@@ -294,9 +322,9 @@ export const AdminStudioDrawer: React.FC<AdminStudioDrawerProps> = ({
     onUpdateMemory({
       ...activeMemory,
       doodleTheme: theme,
-    });
+    }, true);
     setPreviewKey((k) => k + 1);
-    flashNote('Doodle animation updated');
+    flashNote('Doodle animation synced');
   };
 
   const handleExportJson = () => {
@@ -349,7 +377,7 @@ export const AdminStudioDrawer: React.FC<AdminStudioDrawerProps> = ({
             </h2>
             <p className="text-xs text-[#6e4f56] mt-1 truncate">
               {unlocked
-                ? 'All edits save automatically in your browser'
+                ? 'Edits sync live for everyone who visits'
                 : 'Enter the admin password to edit your love sketchpad'}
             </p>
           </div>
@@ -358,7 +386,7 @@ export const AdminStudioDrawer: React.FC<AdminStudioDrawerProps> = ({
             {unlocked && (
               <button
                 type="button"
-                onClick={() => onAdminTokenChange('')}
+                onClick={() => onAdminTokenChange('', '')}
                 title="Lock Admin Studio"
                 aria-label="Lock Admin Studio"
                 className="w-9 h-9 rounded-full border border-[#b2455a]/25 flex items-center justify-center text-[#8e364a] hover:bg-[#f7e6ea] transition-colors cursor-pointer"
@@ -444,19 +472,48 @@ export const AdminStudioDrawer: React.FC<AdminStudioDrawerProps> = ({
                   </button>
                 ))}
               </div>
-              {statusNote && (
+              {statusNote && syncStatus !== 'saving' && syncStatus !== 'error' && (
                 <span className="pb-3 inline-flex items-center gap-1 text-xs text-[#5d7a5b] font-medium truncate">
                   <Check className="w-3.5 h-3.5 shrink-0" />
                   <span className="truncate">{statusNote}</span>
                 </span>
               )}
-              {errorNote && (
-                <span className="pb-3 text-xs text-[#b2455a] truncate">{errorNote}</span>
+              {!statusNote && syncStatus === 'saving' && (
+                <span className="pb-3 text-xs text-[#9e3b4b] truncate">Syncing…</span>
+              )}
+              {!statusNote && syncStatus === 'synced' && (
+                <span className="pb-3 inline-flex items-center gap-1 text-xs text-[#5d7a5b] font-medium truncate">
+                  <Check className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">Synced for all visitors</span>
+                </span>
+              )}
+              {(errorNote || syncStatus === 'error') && (
+                <span className="pb-3 text-xs text-[#b2455a] truncate">
+                  {errorNote || syncError || 'Sync failed'}
+                </span>
               )}
             </div>
 
             {/* Scrollable Body */}
             <div className="flex-1 overflow-y-auto p-6 space-y-6">
+              {hasCloudDiary === false && (
+                <div className="bg-[#f7e6ea]/85 border border-[#9e3b4b]/35 rounded-md p-4 flex flex-wrap items-center justify-between gap-3">
+                  <p className="text-xs text-[#3a2429] leading-relaxed max-w-sm">
+                    Publish your current edits to the cloud so every visitor sees the same diary.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onSyncAllToCloud();
+                      flashNote('Publishing diary to all visitors…');
+                    }}
+                    disabled={syncStatus === 'saving'}
+                    className="pencil-button bg-[#9e3b4b] hover:bg-[#872f3e] text-[#fffafb] border-[#6d2432] px-4 py-2 text-xs font-medium whitespace-nowrap cursor-pointer disabled:opacity-60"
+                  >
+                    Sync All to Visitors
+                  </button>
+                </div>
+              )}
               {activeTab === 'memories' && activeMemory && (
                 <>
                   {/* 12 Memory Slot Selector */}
@@ -565,9 +622,14 @@ export const AdminStudioDrawer: React.FC<AdminStudioDrawerProps> = ({
 
                     <p className="text-[11px] text-[#937078] leading-relaxed">
                       {imageKitReady
-                        ? 'ImageKit cloud upload is active — photos and videos up to 20 MB upload straight to your ImageKit library.'
-                        : 'Add IMAGEKIT_PUBLIC_KEY, IMAGEKIT_PRIVATE_KEY, and IMAGEKIT_URL_ENDPOINT in Secrets to enable ImageKit uploads. Until then, files up to 20 MB save locally in this browser.'}
+                        ? 'ImageKit is connected — uploaded photos and videos (up to 20 MB) are stored on ImageKit and their https:// link is saved automatically for every visitor.'
+                        : 'ImageKit is not connected on this host yet. Add IMAGEKIT_PUBLIC_KEY, IMAGEKIT_PRIVATE_KEY, and IMAGEKIT_URL_ENDPOINT in your host environment variables (EdgeOne Pages) or upload from your AI Studio app so photos and videos show for all visitors.'}
                     </p>
+                    {activeMemory.mediaSrc && activeMemory.mediaSrc.startsWith('https://') && (
+                      <p className="text-[11px] font-mono text-[#5d7a5b] truncate">
+                        Cloud media link saved: {activeMemory.mediaSrc}
+                      </p>
+                    )}
 
                     <div className="flex flex-wrap items-center gap-2.5">
                       <input
@@ -815,8 +877,21 @@ export const AdminStudioDrawer: React.FC<AdminStudioDrawerProps> = ({
 
                   {/* Backup / Reset */}
                   <div className="border-t border-[#b2455a]/18 pt-5 space-y-3">
-                    <h3 className="font-sketch text-3xl text-[#3a2429]">Backup &amp; Restore</h3>
+                    <h3 className="font-sketch text-3xl text-[#3a2429]">Sync, Backup &amp; Restore</h3>
                     <div className="flex flex-wrap gap-2.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onSyncAllToCloud();
+                          flashNote('Syncing full diary to all visitors…');
+                        }}
+                        disabled={syncStatus === 'saving'}
+                        className="pencil-button inline-flex items-center gap-1.5 bg-[#9e3b4b] hover:bg-[#872f3e] text-[#fffafb] border-[#6d2432] px-4 py-2 text-xs font-medium cursor-pointer disabled:opacity-60"
+                      >
+                        <Upload className="w-3.5 h-3.5" />
+                        <span>{syncStatus === 'saving' ? 'Syncing…' : 'Sync All to Visitors'}</span>
+                      </button>
+
                       <button
                         type="button"
                         onClick={handleExportJson}
